@@ -1,27 +1,61 @@
 # BINUS Academic Fail-Safe
 
-A local Windows application that watches a student's own BINUS LMS account and reminds them of deadlines and classes
-through Telegram, Google Calendar and a desktop dashboard, so that no academic obligation is missed.
+An independent, local Windows tool that helps a BINUS student not miss deadlines and classes. It periodically reads the
+student's own Binusmaya/LMS account, keeps a local record, and reminds them through Telegram, Google Calendar and a desktop dashboard.
 
-> **Unofficial.** This project is not affiliated with, endorsed by or sponsored by Bina Nusantara University (BINUS),
-> Binusmaya or Microsoft. It reads only the account of the person who runs it, in the official browser interface,
-> through the user's own sign-in. Check that automated, read-only access to your own account is acceptable under the
-> terms that apply to you before using it. You are responsible for your use. See [DISCLAIMER](DISCLAIMER.md).
+> **Unofficial and independent.** This project is not affiliated with, endorsed by or sponsored by Bina Nusantara University
+> (BINUS), Binusmaya, Microsoft, Google or Telegram. It was written by a student for personal use. It operates only on the
+> account of the person running it, in the official browser interface. Whether automated access is acceptable under the rules that
+> apply to your account is **your** responsibility to check; see [DISCLAIMER](DISCLAIMER.md). License: [MIT](LICENSE).
 
-> **Status.** Maintenance-only. No feature roadmap. **License:** [MIT](LICENSE), Copyright (c) 2026 Sethires.
-> Third-party dependencies keep their own licenses: [docs/dependencies.md](docs/dependencies.md).
+## What it does
+- **Reads** your courses, class sessions and assessments (read-only sync) into a local SQLite database, and detects new, changed and completed items. A failed or partial read keeps uncertain status and never assumes completion.
+- **Reminds** you about deadlines and virtual classes through a private Telegram bot (daily summary, urgency-based notices, overdue items, sync-failure and stale-data alerts) and, optionally, Google Calendar events (classes, and opt-in deadline events with 24 h and 1 h popups).
+- **Schedules itself** with Windows Task Scheduler: a daily sync at a configurable time, a catch-up at sign-in, and retries after failures.
+- **Shows** a desktop dashboard and tray icon with deadlines, overdue history, class schedule, sync history and system status.
+- **Optional study helper:** a *Process All* batch can open course slides and videos so that BINUS records them as completed. It acts on the LMS (not read-only) and runs only when you start it; read the disclaimer and your university's rules before using it.
 
-**Requirements:** Windows 10 or 11, 64-bit Python 3.14, Microsoft Edge, a BINUS student account. Optional: a Telegram
-bot you create, and a Google Cloud OAuth client you create. Nothing is shared with the project authors; all data stays on your machine.
+## Requirements
+Windows 10/11 (64-bit), **Python 3.14 (64-bit)**, Microsoft Edge, and your own BINUS account. Optional: a Telegram bot created through BotFather, and a Google Cloud OAuth client for Calendar. Everything runs on your machine; no data is sent to the project authors, and Microsoft credentials are never stored by the application.
 
-**Start here:** [Installation and configuration](docs/installation.md) · [Offline tests](docs/installation.md#run-the-offline-tests) ·
-[Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md) · [Architecture](docs/architecture.md) ·
-[Troubleshooting](docs/troubleshooting.md) · [Backup and recovery](docs/backup-recovery.md) · [Operations](docs/operations.md)
+## Quick start
+```powershell
+git clone https://github.com/sethires/binus-academic-failsafe.git
+cd binus-academic-failsafe
+.\scripts\install.ps1
+.\binus.ps1 auth              # sign in to BINUS in the Edge window
+.\binus.ps1 sync --read-only  # first verified read
+.\binus.ps1 priorities        # what is due
+```
+Full steps, Telegram and Calendar setup, scheduling, offline tests and uninstalling: **[docs/installation.md](docs/installation.md)**.
+Settings live in `config/default.toml`; put overrides in `config/local.toml` (ignored by Git).
+
+## Limitations
+- Windows only (Task Scheduler, Credential Manager, DPAPI backups, PowerShell). Python 3.14 is required.
+- It depends on the current Binusmaya page layout and behavior. A BINUS change can break reads; the application then reports a classified failure rather than guessing.
+- The computer must be on and signed in to sync. Missed runs are caught up at the next sign-in or wake, not while the computer is off.
+- Classroom material reads can time out intermittently; assessment data stays separately verified and the partial status is shown.
+- Phone alarms are experimental and disabled by default ([phone-alarm-feasibility](docs/phone-alarm-feasibility.md)).
+- Maintenance-only: bug fixes, reliability and documentation. There is no feature roadmap.
+- It is not a replacement for checking deadlines in BINUS itself.
+
+## Documentation
+[Installation](docs/installation.md) · [Operations](docs/operations.md) · [Architecture](docs/architecture.md) · [Troubleshooting](docs/troubleshooting.md) ·
+[Backup and recovery](docs/backup-recovery.md) · [Deployment preflight](docs/deployment-preflight.md) · [Google Calendar setup](docs/google-calendar-setup.md) ·
+[Dependencies and licenses](docs/dependencies.md) · [Security policy](SECURITY.md) · [Disclaimer](DISCLAIMER.md)
+
+## Contributing
+Contributions that fix bugs, improve reliability, portability, documentation or tests are welcome; new features need prior agreement in an Issue.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) first. In short: use synthetic data only, never run development code against your real
+installation (work in a separate clone), run the offline tests in the sandbox described in the installation guide, and open a pull request
+that passes CI. Contributions are licensed under the MIT License. Report security problems as described in [SECURITY.md](SECURITY.md), not in Issues.
+
+## License
+[MIT](LICENSE), Copyright (c) 2026 Sethires. Third-party dependencies keep their own licenses: [docs/dependencies.md](docs/dependencies.md).
 
 ---
 
-
-## Use the laptop dashboard
+## Using the dashboard
 
 Double-click **BINUS Dashboard** on the Windows desktop. The top strip shows **Sync**, **Sign-in**, **Scheduler**, **Telegram** and **Calendar** status. Switch between **Deadlines**, **Study**, **Courses**, **Activity** and **Tools** with Ctrl+1 through Ctrl+5 or with Left and Right on the tab row. **Sync now** reads BINUS and updates the local records. **Refresh** or **F5** rereads local records and task state. The dashboard refreshes every five minutes while visible, pauses when minimized and follows Windows display scaling.
 

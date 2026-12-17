@@ -9,6 +9,14 @@ integrations need a maintainer's prior agreement in an issue.
 3. A failed or partial LMS read must keep uncertain status; never assume completion.
 4. Keep changes small and focused. Do not change behaviour in a refactor.
 
+## Keeping development away from a real installation
+The application keeps its state in `%LOCALAPPDATA%\BinusAcademicFailSafe` (browser profile, backups, locks) and registers
+Windows tasks with fixed names. A development clone shares both with any real installation on the same account. Therefore:
+- **Never run `scripts\register-tasks.ps1`, `binus.ps1 schedule-install`, `auth`, `sync`, `telegram-*` or `calendar-*` from a development clone** on a machine that has a real installation. They would overwrite its scheduled tasks or use its sign-in and database.
+- To run development code at all, first point the state folder at a scratch location in that PowerShell window: `$env:LOCALAPPDATA = "$env:TEMP\binus-dev"; New-Item -ItemType Directory -Force $env:LOCALAPPDATA | Out-Null`.
+- Credentials (Telegram token, Google tokens) live in Windows Credential Manager under the current Windows account and are not isolated by that variable. Do not run code that reads or writes them unless you are the owner of those credentials; the offline tests mock them.
+- Prefer a separate Windows user, a virtual machine, or no live runs at all. Pull requests need only the offline tests.
+
 ## Licensing of contributions
 This project is licensed under the [MIT License](LICENSE). By submitting a contribution you confirm that you wrote it or
 have the right to submit it, and you agree that it is licensed under the same MIT License. Do not submit code, text or
