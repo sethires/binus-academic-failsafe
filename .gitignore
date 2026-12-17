@@ -1,0 +1,48 @@
+# Environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.idea/
+.vscode/
+
+# Secrets and credentials (never commit)
+.env
+.env.*
+!.env.example
+client_secret*.json
+google-oauth*.json
+credentials*.json
+token*.json
+*.pem
+*.key
+*.pfx
+*.p12
+
+# Local configuration
+config/local.toml
+
+# Academic records, databases, browser profiles, backups and runtime data
+data/
+logs/
+private/
+backups/
+edge-profile/
+*.sqlite*
+*.db
+*.dpapi
+*.bundle
+*.bak
+*.har
+*.log
+*.patch
+
+# Test and tool output
+test-results/
+playwright-report/
+
+# Agent and tool local state
+.claude/
+.codex/

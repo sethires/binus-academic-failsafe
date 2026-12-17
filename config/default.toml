@@ -1,0 +1,21 @@
+[browser]
+entry_url = "https://lms.binus.ac.id/"
+navigation_seconds = 35
+login_minutes = 15
+
+[diagnostics]
+navigation_detail = false
+
+[schedule]
+daily_time = "08:00"
+approaching_hours = 72
+high_hours = 24
+emergency_hours = 6
+critical_hours = 1
+max_cpu_percent = 60
+max_gpu_percent = 30
+defer_minutes = 10
+max_defer_minutes = 30
+
+[telegram]
+idle_seconds = 300
