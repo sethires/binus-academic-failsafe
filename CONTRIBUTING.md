@@ -34,8 +34,8 @@ no license), and do not copy third-party code into the repository without a comp
 `python -m unittest discover -s tests -p "test_*.py"`. `tests/test_telegram_windows.py` touches the real Credential
 Manager and Task Scheduler and is opt-in (`BINUS_SYSTEM_TESTS=1`); never enable it in CI. Add or update a test with every behaviour fix.
 
-## Repository settings (maintainers)
-On GitHub Free, private repositories do **not** enforce branch protection or rulesets, required reviews or required status
-checks, and push protection for secret scanning needs a paid plan. Without paying: (a) treat the rules above as team
-convention and merge only through pull requests with a passing CI run; (b) CI runs the free hygiene scan on every push and PR;
-(c) public repositories get branch protection, secret scanning and push protection at no cost. Enable them as soon as the repository is public or the plan allows.
+## Repository protections (maintainers)
+`main` is protected by a ruleset: changes go through a pull request, the `offline` CI check must pass, force pushes and
+deletion are blocked, and history stays linear. Secret scanning, push protection, Dependabot alerts and updates, CodeQL code
+scanning and private vulnerability reporting are enabled. Workflows run with a read-only token, actions are pinned to commit
+SHAs, and workflows from first-time contributors' forks need approval before they run.
