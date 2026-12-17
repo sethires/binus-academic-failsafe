@@ -279,6 +279,29 @@ def deadlines(db, now, settings, page=0, overdue_only=False, today_only=False):
     return text, rows
 
 
+def today(db, now, settings, page=0):
+    """Today's unfinished deadlines and still-pending classes, in separate sections. Empty only when both are empty."""
+    due = split(obligations(db, now, settings), now)[1]
+    todays = [e for e in class_events(db, now) if e["start"].date() == now.date()]
+    verified = latest_run(db)
+    lines = [f"📅 Today · {now:%a %d %b}", f"Verified {when(verified, now) if verified else 'never'}",
+             "", f"⏳ Due today ({len(due)})"]
+    if not due:
+        lines.append("No unfinished deadlines due today.")
+    rows, page = paged(due, page, lambda o: button(deadline_label(o, now), f"d:{o['pk']}:t"), "m:t")
+    lines += ["", f"🎥 Classes today ({len(todays)})"]
+    if not todays:
+        lines.append("No classes scheduled today.")
+    for e in todays:
+        lines.append(f"{e['start']:%H:%M}–{e['end']:%H:%M} WIB · {e['course_code']} ({e['component']}) · {e['label']}"
+                     f" · schedule verified {date_value(e['verified_at']):%d %b %H:%M}")
+        rows.append([button(f"🎥 {e['start']:%H:%M} · {e['course_code']} · {e['label']}"[:60], f"e:{class_key(e)}")])
+    if not due and not todays:
+        lines += ["", "Nothing due and no classes today in the verified snapshot."]
+    rows.append(home_row())
+    return "\n".join(lines)[:3900], rows
+
+
 def classes(db, now, page=0):
     from .telegram_calendar import classes_screen
     return classes_screen(db, now, page)
@@ -551,7 +574,7 @@ def screen(db, now, settings, name, arg=""):
     if name == "h":
         return home(db, now, settings)
     if name == "t":
-        return deadlines(db, now, settings, page, today_only=True)
+        return today(db, now, settings, page)
     if name == "u":
         return deadlines(db, now, settings, page)
     if name == "o":

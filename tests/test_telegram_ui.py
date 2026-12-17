@@ -81,6 +81,33 @@ class UiTests(unittest.TestCase):
         pk = self.db.execute("SELECT pk FROM assignments LIMIT 1").fetchone()[0]
         self.assertIn("Task", ui.assignment_detail(self.db, pk, NOW, self.config)[0])
 
+    def test_today_lists_due_and_classes_in_separate_sections(self):
+        text, rows = ui.screen(self.db, NOW, self.config, "t")
+        self.assertIn("Due today (1)", text)
+        self.assertIn("Classes today (1)", text)
+        self.assertIn("17:00–18:00 WIB", text)
+        self.assertIn("Session 1", text)
+        self.assertIn("schedule verified", text)
+        self.assertNotIn("Nothing due", text)
+        data = [b["callback_data"] for row in rows for b in row if "callback_data" in b]
+        self.assertTrue(any(d.startswith("e:") for d in data))
+        self.assertTrue(any(d.endswith(":t") and d.startswith("d:") for d in data))
+
+    def test_today_with_only_a_class_is_not_reported_empty(self):
+        with self.db:
+            self.db.execute("UPDATE assignments SET due=NULL")
+        text, _ = ui.screen(self.db, NOW, self.config, "t")
+        self.assertIn("Due today (0)", text)
+        self.assertIn("Classes today (1)", text)
+        self.assertNotIn("Nothing due", text)
+
+    def test_today_is_empty_only_without_deadlines_and_classes(self):
+        with self.db:
+            self.db.execute("UPDATE assignments SET due=NULL")
+            self.db.execute("DELETE FROM session_schedule")
+        text, _ = ui.screen(self.db, NOW, self.config, "t")
+        self.assertIn("Nothing due and no classes today", text)
+
     def test_home_shows_health_deadlines_next_class_and_operations(self):
         text, rows = ui.home(self.db, NOW, self.config)
         for expected in ("Healthy", "Today:", "Upcoming deadlines:", "Overdue: 1", "Next class:", "No sync running", "Study idle"):
