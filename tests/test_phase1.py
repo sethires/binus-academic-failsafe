@@ -18,6 +18,8 @@ from binus_failsafe.state import BusyError, Landmark, execution_lock, safe_dir
 ENTRY = "https://lms.binus.ac.id/"
 MICROSOFT = "https://login.microsoftonline.com/"
 SETTINGS = Settings(ENTRY, 2, 1)
+# Real headless Edge on a cold CI runner can need more than 2 s to launch; no assertion depends on the timeout.
+EDGE_SETTINGS = Settings(ENTRY, 30, 1)
 TITLE = "Example enrolled course"
 MARKER = Landmark(ENTRY, "lms.binus.ac.id", auth.digest(TITLE))
 
@@ -141,10 +143,10 @@ class EdgeFixtureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, patch.object(auth, "edge", fixture), \
                 patch("msvcrt.kbhit", return_value=True), patch("msvcrt.getwch", return_value="\r"):
             root = Path(d)
-            self.assertEqual(auth.enroll(root, SETTINGS), auth.Session.DENIED)
+            self.assertEqual(auth.enroll(root, EDGE_SETTINGS), auth.Session.DENIED)
             self.assertIsNone(Landmark.load(root))
             allow_reopen = True
-            self.assertEqual(auth.enroll(root, SETTINGS), auth.Session.OBSERVED)
+            self.assertEqual(auth.enroll(root, EDGE_SETTINGS), auth.Session.OBSERVED)
             self.assertEqual(Landmark.load(root), MARKER)
 
     def test_profile_reopen_expiry_and_interruption(self):
@@ -174,16 +176,16 @@ class EdgeFixtureTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as d, patch.object(auth, "edge", fixture):
             root = Path(d)
-            with fixture(root, SETTINGS, visible=False) as context:
+            with fixture(root, EDGE_SETTINGS, visible=False) as context:
                 page = context.new_page()
                 page.goto(ENTRY)
                 page.evaluate("(text) => localStorage.setItem('enrolled', text)", TITLE)
-            self.assertEqual(auth.check(root, SETTINGS, MARKER), auth.Session.OBSERVED)
+            self.assertEqual(auth.check(root, EDGE_SETTINGS, MARKER), auth.Session.OBSERVED)
             mode = "expired"
-            self.assertEqual(auth.check(root, SETTINGS, MARKER), auth.Session.REQUIRED)
+            self.assertEqual(auth.check(root, EDGE_SETTINGS, MARKER), auth.Session.REQUIRED)
             mode = "offline"
             with self.assertRaises(auth.BrowserError):
-                auth.check(root, SETTINGS, MARKER)
+                auth.check(root, EDGE_SETTINGS, MARKER)
 
 
 if __name__ == "__main__":
