@@ -14,4 +14,5 @@ Pinned in `requirements.txt` (versions checked against the installed package met
 If you redistribute a bundled build (for example a frozen executable), you must comply with the LGPL for that package.
 The project ships no third-party fonts, images or other assets. Transitive dependencies are installed by `pip` and carry their own licenses.
 
-**Project license:** not yet chosen. Until a `LICENSE` file is added, no permission to copy, modify or redistribute is granted.
+**Project license:** [MIT](../LICENSE), Copyright (c) 2026 Sethires. The MIT License covers this project's own source only.
+It does not relicense any dependency: each package above keeps its own license and notices, which apply to you when you install or redistribute it.

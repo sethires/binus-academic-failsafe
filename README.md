@@ -8,8 +8,8 @@ through Telegram, Google Calendar and a desktop dashboard, so that no academic o
 > through the user's own sign-in. Check that automated, read-only access to your own account is acceptable under the
 > terms that apply to you before using it. You are responsible for your use. See [DISCLAIMER](DISCLAIMER.md).
 
-> **Status.** Maintenance-only. No feature roadmap. License: **not yet chosen** (all rights reserved until a `LICENSE`
-> file is added). Dependency licenses: [docs/dependencies.md](docs/dependencies.md).
+> **Status.** Maintenance-only. No feature roadmap. **License:** [MIT](LICENSE), Copyright (c) 2026 Sethires.
+> Third-party dependencies keep their own licenses: [docs/dependencies.md](docs/dependencies.md).
 
 **Requirements:** Windows 10 or 11, 64-bit Python 3.14, Microsoft Edge, a BINUS student account. Optional: a Telegram
 bot you create, and a Google Cloud OAuth client you create. Nothing is shared with the project authors; all data stays on your machine.
