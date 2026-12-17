@@ -34,14 +34,14 @@ class StatusCellTests(unittest.TestCase):
     def test_healthy_system_reports_four_ok_cells(self):
         result = cells()
         self.assertEqual([c[1] for c in result.values()], ["ok"] * 4)
-        self.assertEqual(result["Sync"][2], "Verified 3 h ago")
+        self.assertEqual(result["Data"][2], "Up to date")
 
     def test_freshness_degrades_with_age_and_unfinished_attempts(self):
-        self.assertEqual(cells(run=run(30))["Sync"][1], "warn")
-        self.assertEqual(cells(run=run(60))["Sync"][1], "bad")
-        self.assertEqual(cells(attempt=dict(finished="x", outcome="partial"))["Sync"][1], "warn")
-        self.assertEqual(cells(run=run(2, "partial"))["Sync"][1], "warn")
-        self.assertEqual(cells(run=None, attempt=None)["Sync"][1], "bad")
+        self.assertEqual(cells(run=run(30))["Data"][1], "warn")
+        self.assertEqual(cells(run=run(60))["Data"][1], "bad")
+        self.assertEqual(cells(attempt=dict(finished="x", outcome="partial"))["Data"][1], "warn")
+        self.assertEqual(cells(run=run(2, "partial"))["Data"][1], "warn")
+        self.assertEqual(cells(run=None, attempt=None)["Data"][1], "bad")
 
     def test_sign_in_is_only_confirmed_by_a_completed_sync(self):
         self.assertEqual(cells()["Sign-in"][2], "Valid at last sync")
@@ -50,19 +50,19 @@ class StatusCellTests(unittest.TestCase):
         self.assertEqual(cells(attempt=None)["Sign-in"][2], "Not checked yet")
 
     def test_scheduler_states(self):
-        self.assertEqual(cells(tasks=None)["Scheduler"][1], "bad")
-        self.assertEqual(cells(control=dict(enabled=0))["Scheduler"][2], "Disabled")
+        self.assertEqual(cells(tasks=None)["Updates"][1], "bad")
+        self.assertEqual(cells(control=dict(enabled=0))["Updates"][2], "Off")
         missing = [dict(state=-1, next=None)] * 3
-        self.assertEqual(cells(tasks=missing)["Scheduler"][2], "Not installed")
+        self.assertEqual(cells(tasks=missing)["Updates"][2], "Not installed")
         running = [dict(TASKS[0], state=4)] + TASKS[1:]
-        self.assertEqual(cells(tasks=running)["Scheduler"][2], "Running now")
+        self.assertEqual(cells(tasks=running)["Updates"][2], "Running now")
 
     def test_telegram_states(self):
         self.assertEqual(cells(telegram=("warn", "Not paired", ""))["Telegram"][2], "Not paired")
         unconfirmed = cells(telegram=("warn", "2 unconfirmed", ""))["Telegram"]
         self.assertEqual((unconfirmed[1], unconfirmed[2]), ("warn", "2 unconfirmed"))
-        waiting = cells(telegram=("warn", "Awaiting first poll", "Listener heartbeat current."))["Telegram"]
-        self.assertEqual((waiting[1], waiting[2]), ("warn", "Awaiting first poll"))
+        waiting = cells(telegram=("warn", "Starting up", "Always-on connection active."))["Telegram"]
+        self.assertEqual((waiting[1], waiting[2]), ("warn", "Starting up"))
 
     def test_age_text(self):
         self.assertEqual([age_text(NOW - timedelta(seconds=s), NOW) for s in (30, 600, 7200, 200000)],
@@ -99,3 +99,18 @@ class LabelTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DataCellWordingTests(unittest.TestCase):
+    def test_partial_and_outdated_cells_say_what_is_current_and_what_is_not(self):
+        partial = cells(run=dict(run(2, "partial"), material_errors=3))["Data"]
+        self.assertEqual(partial[2], "Partly updated")
+        self.assertIn("Checked 2 h ago.", partial[3])
+        self.assertIn("Deadlines are current.", partial[3])
+        self.assertIn("3 classrooms could not be updated", partial[3])
+        stale = cells(run=run(30))["Data"]
+        self.assertTrue(stale[2].startswith("Outdated"))
+        self.assertIn("may have changed", stale[3])
+        failed = cells(run=run(2), attempt=dict(finished="x", outcome="failed"))["Data"]
+        self.assertEqual(failed[2], "Last update failed")
+        self.assertIn("Deadlines shown are from 2 h ago", failed[3])

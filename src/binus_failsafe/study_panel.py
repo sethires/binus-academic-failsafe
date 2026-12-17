@@ -90,7 +90,7 @@ class BatchPanel(ttk.Frame):
                 token = jobs.change_token(db)
                 data = jobs.snapshot(db)
         except (sqlite3.Error,OSError):
-            self.current.configure(text="Local batch status unavailable. Refresh to retry.")
+            self.current.configure(text="Study progress could not be read. Refresh to try again.")
             self.token = None
             self.schedule()
             return
@@ -98,10 +98,13 @@ class BatchPanel(ttk.Frame):
         state,total,done = data["state"],data["total"],data["processed"]
         percent = round(100*done/total) if total else 0
         remaining = total-data["confirmed"]-data["optional"]-data["not_available"]
-        self.summary.configure(text=f"{state}   ·   {total} in batch   ·   {data['confirmed']} confirmed complete"
-                               f"   ·   {remaining} remaining   ·   {data['not_available']} not yet available"
-                               f"   ·   {data['unsupported']} unsupported"
-                               f"   ·   {data['review']-data['unsupported']} need review   ·   {data['failed']} failed")
+        parts = [state if total or state != "Idle" else "Ready",
+                 f"{data['confirmed']} of {total} complete" if total else "Nothing processed yet"]
+        for count,label in ((remaining,"left to do"),(data["not_available"],"not open yet"),(data["unsupported"],"unsupported"),
+                            (data["review"]-data["unsupported"],"need your review"),(data["failed"],"failed")):
+            if total and count > 0:
+                parts.append(f"{count} {label}")
+        self.summary.configure(text="   ·   ".join(parts))
         self.progress.configure(value=percent)
         active = state=="Running"
         detail = " · ".join(filter(None,(data["course"],data["current_title"],data["stage"]))) if active else data["detail"]
@@ -111,13 +114,13 @@ class BatchPanel(ttk.Frame):
             estimate = "Estimating time…"
             if eta is not None:
                 estimate = f"About {round(eta)} s remaining" if eta<60 else f"About {round(eta/60)} min remaining"
-        line = "   ·   ".join(filter(None,(f"{done}/{total} checked ({percent}%)",detail,estimate)))
+        line = "   ·   ".join(filter(None,(f"{done} of {total} checked ({percent}%)",detail,estimate)))
         self.current.configure(text=line)
         if state in ("Running","Queued","Paused","Deferred") or data["pid"]:
             self.current.pack(anchor="w",after=self.progress)
         else:
             self.current.pack_forget()
-            self.summary.configure(text=self.summary.cget("text")+f"   ·   {done}/{total} checked")
+            self.summary.configure(text=self.summary.cget("text")+(f"   ·   {done} of {total} checked" if total else ""))
         self.automatic.set(bool(data["automatic"]))
         self.failures = data["failures"]+data["review_reasons"]
         self.errors.state(["!disabled" if self.failures else "disabled"])

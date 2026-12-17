@@ -95,8 +95,8 @@ class ClassEventTests(unittest.TestCase):
         self.assertIn("starts in 55 min", critical[0])
         self.assertIn("Sessions 6\u20137", critical[0])
         self.assertIn("17:20\u201319:00 WIB", critical[0])
-        self.assertIn("not a submission deadline", critical[0])
-        self.assertIn("last verified 08 Dec 10:00 WIB", critical[0])
+        self.assertIn("Virtual class starts in", critical[0])
+        self.assertIn("Times confirmed with BINUS 08 Dec 10:00", critical[0])
 
     def stages(self, now):
         return sorted(k.rsplit(":", 1)[1] for k in self.queued(now))
@@ -154,10 +154,10 @@ class ClassEventTests(unittest.TestCase):
 
     def test_commands_and_daily_summary_list_classes_apart_from_deadlines(self):
         today = telegram.summary(self.db, at(8), self.settings, "/today")
-        self.assertIn("Class Fri 11 Dec 17:20\u201319:00 WIB", today)
-        self.assertIn("scheduled attendance", today)
-        self.assertIn("Class Fri 11 Dec", telegram.summary(self.db, at(8, day=DAY - timedelta(days=2)), self.settings, "/upcoming"))
-        self.assertNotIn("Class ", telegram.summary(self.db, at(8, day=DAY + timedelta(days=1)), self.settings, "/today"))
+        self.assertIn("Fri 11 Dec 17:20\u201319:00", today)
+        self.assertIn("Virtual class", today)
+        self.assertIn("Fri 11 Dec", telegram.summary(self.db, at(8, day=DAY - timedelta(days=2)), self.settings, "/upcoming"))
+        self.assertNotIn("Virtual class", telegram.summary(self.db, at(8, day=DAY + timedelta(days=1)), self.settings, "/today"))
 
     def test_attendance_assessment_is_replaced_by_the_class_while_it_is_upcoming(self):
         up = records(self.db, at(8))["Upcoming"]
@@ -175,7 +175,7 @@ class ClassEventTests(unittest.TestCase):
         self.assertEqual(row.tier, "urgent")
         self.assertEqual(row.values[0], "11 Dec, 17:20\u201319:00 \u00b7 in 9 h")
         self.assertEqual((row.values[4], row.values[5]), ("Not on Calendar", "Class list"))
-        self.assertIn("not a submission deadline", row.detail)
+        self.assertIn("Times confirmed with BINUS", row.detail)
         running = next(e for e in records(self.db, at(17, 40))["Upcoming"] if e.values[2] == "Virtual class")
         self.assertEqual(running.values[0], "Now \u00b7 until 19:00")
 
@@ -251,7 +251,7 @@ class SchedulerAndHealthTests(unittest.TestCase):
         self.queued(at(10, 30))
         (event, body), = self.daily()
         self.assertIn("Outdated", body)
-        self.assertIn("08 Dec 10:00 WIB", body)
+        self.assertIn("08 Dec 10:00", body)
         self.sync_at(at(10, 40))
         self.queued(at(10, 45))
         (event, body), = self.daily()
@@ -315,4 +315,4 @@ class SchedulerAndHealthTests(unittest.TestCase):
         self.assertIn("last verified 08 Dec 10:00 WIB", first)
         self.assertNotIn("Repeated failure", first)
         self.assertIn("Repeated failure: the data may be out of date.", third)
-        self.assertIn("sign-in", telegram.failure_notice(RuntimeError("login_required"), 1, "")[1])
+        self.assertIn("sign in", telegram.failure_notice(RuntimeError("login_required"), 1, "")[1])

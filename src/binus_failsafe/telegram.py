@@ -114,13 +114,13 @@ def transport_health(db, now):
     try:
         return read_transport_health(db, now)
     except sqlite3.Error as exc:
-        return "warn", "Transport evidence unreadable", f"SQLite error: {type(exc).__name__}. Check the database."
+        return "warn", "Status unavailable", f"Database error: {type(exc).__name__}."
 
 
 def read_transport_health(db, now):
     paired = account(db)
     if not paired:
-        return "warn", "Not paired", "Pair the private bot in Tools → Telegram."
+        return "warn", "Not set up", "Pair your private bot in the dashboard under Tools → Telegram."
     listener = live_listener(db, now)
     source = "listener" if listener else "poll"
     rows = {row["source"]: row for row in db.execute("SELECT * FROM telegram_transport WHERE bot=?", (paired["bot"],))}
@@ -130,31 +130,31 @@ def read_transport_health(db, now):
     stamp = now.timestamp()
     interval = paired["poll_seconds"] or 300
     poll_limit = LISTENER_STALE if listener else interval + 90
-    detail = "Listener heartbeat current." if listener else "Listener unavailable. Scheduled poll is the fallback."
+    detail = "Always-on connection active." if listener else "Always-on connection is off; checking every few minutes instead."
     recent = poll and 0 <= stamp - poll["observed"] <= poll_limit
     latest = max((row for row in rows.values() if row["observed"] <= stamp),
                  key=lambda row: (row["observed"], row["outcome"] == "auth"), default=None)
     if (recent and poll["outcome"] == "auth") or (latest and latest["outcome"] == "auth"):
-        return "bad", "Authorization failed", "Check the stored bot credential."
+        return "bad", "Bot sign-in failed", "Check the saved bot credential on the laptop."
     delivery = rows.get("delivery")
     if delivery and delivery["outcome"] == "failed" and 0 <= stamp - delivery["observed"] <= interval + 90:
-        return "warn", "Delivery failed", "Check the outbox and the next scheduled poll."
+        return "warn", "Messages not delivered", "Telegram refused or missed a message. It will retry automatically."
     unconfirmed = db.execute("SELECT count(*) FROM telegram_outbox WHERE sent=2").fetchone()[0]
     if unconfirmed:
-        return "warn", f"{unconfirmed} unconfirmed", "Check whether the messages arrived in the private chat."
+        return "warn", f"{unconfirmed} message{'s' if unconfirmed != 1 else ''} unconfirmed", "Check this chat to see whether they arrived."
     failed_at = last_record_failure()
     newest = max((row["observed"] for row in rows.values()), default=0)
     if failed_at and failed_at > newest and 0 <= stamp - failed_at <= RECORD_FAILURE_WINDOW:
-        return "warn", "Health recording failing", "SQLite refused the transport record; polling continues. See logs/telegram-transport-errors.log."
+        return "warn", "Status recording problem", "Telegram still works. Details: logs/telegram-transport-errors.log."
     if recent:
         if poll["outcome"] == "ok":
             return "ok", "Connected", detail
-        return "warn", "Poll failed", detail
+        return "warn", "Connection problem", detail
     if poll:
-        return "warn", "Poll evidence stale", detail
+        return "warn", "No recent contact", detail
     if not listener and "listener" in rows:
-        return "warn", "Listener unavailable", "Awaiting a successful scheduled fallback poll."
-    return "warn", "Awaiting first poll", detail
+        return "warn", "Reconnecting", "Waiting for the next scheduled check."
+    return "warn", "Starting up", detail
 
 
 def update_offset(db, current, now):
@@ -181,8 +181,9 @@ def snooze_due(db, rows, events, now):
             when = date_value(r["due"]) if r else None
             if r and r["status"] not in RESOLVED and when and when > now:
                 minutes = int((when - now).total_seconds() // 60)
-                text = (f"\u23f0 Reminder \u00b7 #{r['pk']} {r['title']}\nDue {r['due']} \u00b7 {minutes // 60}h {minutes % 60}m remaining"
-                        f"\nLMS status {r['raw_status']} \u00b7 verified {r['last_seen']}")
+                left = f"{minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"{minutes} min"
+                text = (f"\u23f0 Reminder \u00b7 {r['title']}\nDue {when:%a %d %b %H:%M} WIB \u00b7 in {left}"
+                        f"\nBINUS status: {r['raw_status']}")
         elif note["kind"] == "class":
             event = live.get(note["ref"])
             if event and event["start"] > now:
@@ -221,51 +222,54 @@ def failure_notice(exc, attempt, verified):
     """(kind, message) for a failed sync, so a sign-in problem, a network problem and an unconfirmed session read differently."""
     text = str(exc).lower()
     if "login_required" in text or "login_cancelled" in text:
-        kind, message = "auth", "Microsoft sign-in is required. Run binus.ps1 auth on the laptop."
+        kind, message = "auth", "⚠️ BINUS needs you to sign in again. Run binus.ps1 auth on the laptop. Deadlines will not update until you do."
     elif "access_denied" in text:
-        kind, message = "denied", "BINUS denied access to the signed-in account. Check the account on the laptop."
+        kind, message = "denied", "⚠️ BINUS denied access to the signed-in account. Check the account on the laptop."
     elif ("connection_or_service_error" in text or "net::" in text or isinstance(exc, OSError)):
-        kind, message = "network", "BINUS could not be reached (network or BINUS service problem). It will retry by itself."
+        kind, message = "network", "⚠️ Could not reach BINUS (network or BINUS problem). Retrying automatically."
     elif "unverified" in text:
-        kind, message = "unverified", ("The BINUS session could not be confirmed. It will retry by itself; "
-                                       "if this repeats, run binus.ps1 auth-check on the laptop.")
+        kind, message = "unverified", ("⚠️ Could not confirm the BINUS sign-in. Retrying automatically. "
+                                       "If this repeats, run binus.ps1 auth-check on the laptop.")
     elif "timeout" in text and "exceeded" in text:
         # A page operation timed out. BINUS may well be reachable, so the message must not claim otherwise.
-        kind, message = "navigation", ("A BINUS page did not respond or change as expected (a page operation timed out). "
-                                       "The network and sign-in may be fine. It will retry by itself.")
+        kind, message = "navigation", ("⚠️ A BINUS page did not respond as expected (a page operation timed out). "
+                                       "Your network and sign-in may be fine. Retrying automatically.")
     elif type(exc).__module__.startswith("playwright"):
-        kind, message = "browser", "The browser reported an unexpected error while reading BINUS. It will retry by itself."
+        kind, message = "browser", "⚠️ The browser hit an unexpected error while reading BINUS. Retrying automatically."
     else:
-        kind, message = "other", "BINUS sync failed. Check the laptop for details."
+        kind, message = "other", "⚠️ The BINUS update failed. Check the laptop for details."
     message += f" Attempt {attempt}."
     if verified:
-        message += f" The dashboard still shows data last verified {verified}."
+        message += f" Deadlines shown are still those last verified {verified}."
     if attempt >= 3:
         message += " Repeated failure: the data may be out of date."
     return kind, message
 
 
-def partial_notice(verified_at, errors, attempt):
+def partial_notice(verified_at, errors, attempt, names=()):
     """A partial sync read the assessments but not every classroom page. Say which part is current."""
     stamp = date_value(verified_at) if verified_at else None
     when = f"{stamp:%d %b %H:%M} WIB" if stamp else "this run"
-    return (f"BINUS sync finished with incomplete classroom materials ({errors} page{'s' if errors != 1 else ''} "
-            f"could not be read). Assessments and deadlines were verified at {when} and are current. "
-            f"Class materials will be retried (attempt {attempt}).")
+    which = f" ({', '.join(names[:3])}{' and more' if len(names) > 3 else ''})" if names else ""
+    return (f"⚠️ Partly updated. Deadlines were verified at {when} and are current. "
+            f"{errors} classroom page{'s' if errors != 1 else ''} could not be read{which}, so some classroom materials "
+            f"may be missing or out of date. Retrying automatically (attempt {attempt}). "
+            "No action needed unless this continues for days.")
 
 
 def class_line(event):
-    return (f"Class {event['start']:%a %d %b %H:%M}\u2013{event['end']:%H:%M} WIB \u00b7 {event['course']} "
-            f"({event['component']}) \u00b7 {event['label']} \u00b7 scheduled attendance")
+    kind = "Virtual class" if "virtual" in (event["mode"] or "").lower() else "Class"
+    return (f"🎥 {event['start']:%a %d %b %H:%M}\u2013{event['end']:%H:%M} \u00b7 {event['course']} "
+            f"({event['component']}) \u00b7 {event['label']} \u00b7 {kind}")
 
 
 def class_reminder(event, now):
     minutes = max(1, int((event["start"] - now).total_seconds() // 60))
     wait = f"{minutes} min" if minutes < 120 else f"{minutes // 60} h"
-    return (f"Virtual class starts in {wait} \u00b7 {event['course']} ({event['component']})\n"
+    kind = "Virtual class" if "virtual" in (event["mode"] or "").lower() else "Class"
+    return (f"🎥 {kind} starts in {wait}\n{event['course']} ({event['component']})\n"
             f"{event['label']} \u00b7 {event['start']:%a %d %b %H:%M}\u2013{event['end']:%H:%M} WIB\n"
-            "Scheduled attendance, not a submission deadline.\n"
-            f"Schedule last verified {date_value(event['verified_at']):%d %b %H:%M} WIB.")
+            f"Times confirmed with BINUS {date_value(event['verified_at']):%d %b %H:%M}.")
 
 
 def summary(db, now, settings, command):
@@ -276,11 +280,16 @@ def summary(db, now, settings, command):
             WHERE last_seen=(SELECT observed_at FROM sync_runs ORDER BY id DESC LIMIT 1)""")})) or "No verified courses."
     if command == "/storage":
         from .materials import managed_size
-        return f"Managed data uses {managed_size(data_root(db)):,} bytes across all semesters."
+        from .status_report import human_size
+        return f"Saved study files use {human_size(managed_size(data_root(db)))} across all semesters."
     if command == "/status":
         result = db.execute("SELECT last_result,last_finished FROM scheduler_state").fetchone()
-        return f"Last sync: {result[0] or 'unknown'} · {result[1] or 'no recorded finish'}. {len(rows)} verified assessments."
+        from .status_report import report
+        info = report(db, now)
+        return info["headline"] + "".join("\n" + line for line in info["lines"]) + f"\n{len(rows)} assessments tracked."
     items = []
+    from .status_report import course_titles
+    names = course_titles(db)
     covered = covered_attendance(class_events(db, now))
     for r in rows:
         due = date_value(r["due"])
@@ -292,17 +301,18 @@ def summary(db, now, settings, command):
             if due > now:
                 continue
             seen = date_value(r["last_seen"])
-            label = "observed overdue" if seen and seen >= due and r["status"] in INCOMPLETE else "status needs checking"
-            items.append(f"{due:%d %b %H:%M} WIB · {r['course_code']} · {r['title']} · {label}")
+            label = "overdue" if seen and seen >= due and r["status"] in INCOMPLETE else "check BINUS for status"
+            items.append(f"{due:%a %d %b %H:%M} · {names.get(r['course_code'], r['course_code'])} · {r['title']} · {label}")
             continue
         if command != "/today" and due <= now:
             continue
-        items.append(f"#{r['pk']} {due:%d %b %H:%M} WIB · {r['course_code']} · {r['title']} · {priority(r, now, settings.schedule)}")
+        items.append(f"⏳ {due:%a %d %b %H:%M} · {names.get(r['course_code'], r['course_code'])} · {r['title']}")
     if command in ("/today", "/upcoming"):
         horizon = now.date() if command == "/today" else None
         classes = [class_line(e) for e in class_events(db, now) if horizon is None or e["start"].date() == horizon]
         items = classes + items
-    return "\n".join(items)[:3850] or "No matching deadlines in the verified snapshot."
+    empty = {"/today": "Nothing due or scheduled today.", "/upcoming": "No upcoming deadlines.", "/overdue": "Nothing overdue."}
+    return "\n".join(items)[:3850] or empty.get(command, "Nothing to show.")
 
 
 OVERDUE_LISTED = 5
@@ -317,6 +327,8 @@ def overdue_block(db, now):
     windows = {(w["class_id"], w["session_id"]): (w["state"], date_value(w["end_at"]))
                for w in db.execute("SELECT class_id,session_id,state,end_at FROM session_availability")}
     groups = {ACTIONABLE: [], CLOSED: [], "unknown": []}
+    from .status_report import course_titles
+    names = course_titles(db)
     for r in active_rows(db):
         due = date_value(r["due"])
         if r["status"] in RESOLVED or not due or due > now:
@@ -330,19 +342,19 @@ def overdue_block(db, now):
             state = ACTIONABLE
         else:
             state = "unknown"
-        groups.setdefault(state, []).append(f"{due:%d %b %H:%M} WIB · {r['course_code']} · {r['title']}")
+        groups.setdefault(state, []).append(f"{due:%d %b %H:%M} WIB · {names.get(r['course_code'], r['course_code'])} · {r['title']}")
     lines = []
-    for state, label in ((ACTIONABLE, "Open in the LMS (BINUS shows the window still open)"),
-                         ("unknown", "Needs a manual LMS check (BINUS does not say if it still accepts work)")):
+    for state, label in ((ACTIONABLE, "Still open in BINUS"),
+                         ("unknown", "Check in BINUS (it does not say if work is still accepted)")):
         entries = groups.get(state) or []
         if entries:
             lines.append(f"{label}:")
-            lines += entries[:OVERDUE_LISTED]
+            lines += [e.replace(" WIB", "") for e in entries[:OVERDUE_LISTED]]
             if len(entries) > OVERDUE_LISTED:
-                lines.append(f"and {len(entries) - OVERDUE_LISTED} more: send /overdue")
+                lines.append(f"…and {len(entries) - OVERDUE_LISTED} more. Send /overdue to see them.")
     closed = len(groups.get(CLOSED) or [])
     if closed:
-        lines.append(f"{closed} past item{'s' if closed != 1 else ''} BINUS marks closed or unavailable (not listed as tasks).")
+        lines.append(f"{closed} past item{'s' if closed != 1 else ''} already closed in BINUS (not listed).")
     return "\n".join(lines) or "None"
 
 
@@ -359,19 +371,22 @@ def academic_events(db, settings, now):
     age_days = int((now - stamp).total_seconds() // 86400)
     if age_days >= 1:
         queue(db, f"stale:{stamp:%Y%m%dT%H%M%S}:{age_days}",
-              f"⚠ Verified BINUS data is {age_days} day{'s' if age_days > 1 else ''} old "
-              f"(last verified {stamp:%d %b %H:%M} WIB). New or changed deadlines are not being detected. "
-              "Reminders continue from the stored data. Check the LMS directly until a sync succeeds.", "failure")
+              f"⚠️ Your BINUS data is {age_days} day{'s' if age_days > 1 else ''} old (last updated {stamp:%d %b %H:%M}). "
+              "New or changed deadlines are not being detected. Reminders continue from the saved data. "
+              "Check BINUS directly until an update succeeds.", "failure")
     # The summary follows the morning sync. If that sync has not produced today's snapshot two hours after
     # the daily check, send it anyway, clearly marked, rather than saying nothing.
     if stamp.date() == now.date() or now >= daily_bounds(now, settings.schedule)[0] + timedelta(hours=2):
-        stale = ("" if stamp.date() == now.date() else
-                 f"⚠ Outdated: the last verified data is from {stamp:%d %b %H:%M} WIB. Today's sync did not finish, "
-                 "so deadlines and classes below may have changed.\n")
-        queue(db, "daily:" + str(now.date()), f"Daily BINUS summary · {now:%d %B}\n" + stale +
-              summary(db, now, settings, "/status") + "\nDue today:\n" + summary(db, now, settings, "/today") +
-              "\nOverdue and unresolved:\n" + overdue_block(db, now) +
-              "\nClasses in the next 3 days:\n" + ("\n".join(
+        from .status_report import report as health_report
+        info = health_report(db, now)
+        notice = "" if info["level"] == "ok" else "\n".join(["⚠️ " + info["headline"]] + info["lines"]) + "\n"
+        if stamp.date() != now.date():
+            notice = (f"⚠️ Outdated: the last update is from {stamp:%d %b %H:%M}. Today's update did not finish, "
+                      "so deadlines and classes below may have changed.\n") + ("" if info["level"] == "ok" else notice)
+        queue(db, "daily:" + str(now.date()), f"☀️ Daily summary · {now:%a %d %b}\n" + notice +
+              "\n📅 Today\n" + summary(db, now, settings, "/today") +
+              "\n\n⚠️ Overdue\n" + overdue_block(db, now) +
+              "\n\n🎥 Classes in the next 3 days\n" + ("\n".join(
                   class_line(e) for e in class_events(db, now) if e["start"] <= now + timedelta(days=3)) or "None"))
     history = db.execute("""SELECT h.*,a.title FROM assignment_history h JOIN assignments a ON a.pk=h.assignment_pk
                           WHERE h.seq>? ORDER BY h.seq""", (current["history_seq"],)).fetchall()
@@ -410,18 +425,21 @@ def academic_events(db, settings, now):
         minutes = max(0, int((date_value(r["due"]) - now).total_seconds() / 60))
         title = db.execute("""SELECT c.title FROM courses c JOIN classes k ON c.period_id=k.period_id
                             AND c.code=k.course_code WHERE k.id=?""", (r["class_id"],)).fetchone()[0]
-        details = f"{tier.capitalize()} · {title}\n#{r['pk']} {r['title']}\nDue {r['due']} · {minutes//60}h {minutes%60}m remaining\n"
-        details += f"LMS status {r['raw_status']} · verified {r['last_seen']}"
+        due_at = date_value(r["due"])
+        left = f"{minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"{minutes} min"
+        label = {"critical": "🔴 Very urgent", "emergency": "🟠 Urgent", "high": "🟡 Due soon", "approaching": "⏳ Coming up"}[tier]
+        details = f"{label} · due in {left}\n{r['title']}\n{title}\nDue {due_at:%a %d %b %H:%M} WIB\n"
+        details += f"BINUS status: {r['raw_status']} · checked {date_value(r['last_seen']):%d %b %H:%M}"
         if tier in ("emergency", "critical"):
-            details += "\nInstructions: " + (r["instructions"] or "See the LMS assignment. ")[:1200]
+            details += "\nInstructions: " + (r["instructions"] or "See the assignment in BINUS.")[:1200]
             refs = db.execute("""SELECT DISTINCT title FROM materials WHERE class_id=? AND session_id=?
                                AND category='references' ORDER BY title LIMIT 4""",
                               (r["class_id"], r["session_id"]))
             names = [ref[0][:110] for ref in refs]
             if names:
-                details += "\nSession references: " + ", ".join(names)
+                details += "\nReferences: " + ", ".join(names)
         if secure_host(r["source_url"]) in PORTALS:
-            details += "\nLMS assessment list: " + r["source_url"]
+            details += "\nAssessment list: " + r["source_url"]
         queue(db, key, details, "deadline", str(r["pk"]))
     snooze_due(db, rows, events, now)
     # Deadline warnings left unconfirmed by the former at-most-once rule are retried while still current.
@@ -433,18 +451,18 @@ def academic_events(db, settings, now):
 
 
 COMMANDS = {
-    "/menu": "Open the interactive dashboard with buttons",
-    "/today": "Today's obligations",
-    "/upcoming": "Upcoming deadlines (paged)",
-    "/overdue": "Overdue obligations",
-    "/classes": "Upcoming virtual classes",
-    "/calendar": "Google Calendar mode and how reminders work",
-    "/remind": "Custom calendar reminder: /remind <deadline number> 2026-12-09 07:30",
-    "/courses": "Courses; tap one for its deadlines",
-    "/study": "Study progress with pause, resume, cancel and retry",
-    "/status": "System health and background operations",
-    "/sync": "Request a read-only academic sync",
-    "/storage": "Size of stored academic data",
+    "/menu": "Home: today, deadlines, classes and more",
+    "/today": "What is due and which classes you have today",
+    "/upcoming": "Upcoming deadlines",
+    "/overdue": "Items that are past due",
+    "/classes": "Upcoming classes and Calendar scheduling",
+    "/calendar": "Google Calendar status and reminders",
+    "/remind": "Custom reminder: tap an item, or /remind <number> <date> <time>",
+    "/courses": "Your courses and their deadlines",
+    "/study": "Process study materials",
+    "/status": "Is my data up to date? Connections and retries",
+    "/sync": "Update from BINUS now",
+    "/storage": "Space used by saved study files",
     "/help": "List the commands",
 }
 HELP = "\n".join(f"{command}  \u2014  {description}" for command, description in COMMANDS.items())

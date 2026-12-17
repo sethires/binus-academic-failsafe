@@ -165,7 +165,8 @@ def main():
         for label, path in (("Managed academic data", ROOT / "data"), ("Browser profile", directory / "edge-profile"),
                             ("Virtual environment", ROOT / ".venv")):
             size = managed_size(path) if path == ROOT / "data" else measure(path)
-            print(f"{label}: {size} bytes")
+            from .status_report import human_size
+            print(f"{label}: {human_size(size)}")
         return 0
     if args.command == "auth" and not sys.stdin.isatty():
         print("Run auth in an interactive Windows console.")
@@ -222,10 +223,13 @@ def main():
                     if result and telegram.account(db):
                         latest = db.execute("SELECT observed_at,material_errors FROM sync_runs ORDER BY id DESC LIMIT 1").fetchone()
                         with db:
-                            telegram.queue(db, "partial:" + str(datetime.now(WIB).date()) + f":{min(state(db)['failures'] + 1, 3)}",
+                            # One partial notice a day: later partial retries repeat the same news.
+                            from .status_report import report as health_report
+                            telegram.queue(db, "partial:" + str(datetime.now(WIB).date()),
                                            telegram.partial_notice(latest["observed_at"] if latest else None,
                                                                    latest["material_errors"] if latest else 0,
-                                                                   state(db)["failures"] + 1), "failure")
+                                                                   state(db)["failures"] + 1,
+                                                                   health_report(db, datetime.now(WIB))["missed"]), "failure")
                     return result
                 try:
                     return dispatch(db, settings.schedule, refresh, manual=args.command == "sync")

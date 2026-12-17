@@ -194,11 +194,11 @@ class Pagination(Base):
 
     def test_preview_numbers(self):
         text, rows = tc.preview(self.db, NOW)
-        self.assertIn("Upcoming classes: 12", text)
-        self.assertIn("Already scheduled: 0", text)
-        self.assertIn("To schedule or update: 12", text)
+        self.assertIn("12 upcoming", text)
+        self.assertIn("0 already added", text)
+        self.assertIn("To add or update: 12", text)
         self.assertIn("30 min before", text)
-        self.assertIn("disabled until the phone test passes", text)
+        self.assertIn("off until the phone test passes", text)
         self.assertEqual(rows[0][0]["callback_data"][:4], "q:g:")
 
 
@@ -417,7 +417,7 @@ class Failures(Base):
         self.assertIn("calendar-authorize", notices[0][0])
         self.assertIn("expired", cs.status_text(self.db)[0])
         text, rows = tc.classes_screen(self.db, NOW)
-        self.assertIn("Calendar API: authorization expired", text)
+        self.assertIn("Google Calendar sign-in expired", text)
         self.assertNotIn("q:p", [b["callback_data"] for r in rows for b in r])
 
     def test_unauthorized_token_error_from_auth_module(self):
@@ -632,7 +632,7 @@ class TelegramScreens(Base):
         labels = [r[0]["text"] for r in rows[:3]]
         self.assertTrue(labels[0].startswith("📆"))
         self.assertTrue(labels[1].startswith("⚪"))
-        self.assertIn("1 on Calendar", text)
+        self.assertIn("1 on your calendar", text)
         self.assertLessEqual(max(len(label) for label in labels), 60)
 
     def test_schedule_all_confirmation_flow_binds_to_the_previewed_plan(self):
@@ -929,7 +929,7 @@ class TestingStatus(Base):
         self.assertIn("expires soon", line)
         self.assertIn("Production", detail)
         cs.set_pref(self.db, "consent", "production")
-        self.assertEqual(cs.status_text(self.db, NOW.timestamp())[0], "Calendar API: connected")
+        self.assertEqual(cs.status_text(self.db, NOW.timestamp())[0], "Google Calendar connected")
 
 
 if __name__ == "__main__":

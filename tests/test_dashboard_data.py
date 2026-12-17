@@ -65,11 +65,11 @@ class DashboardTests(unittest.TestCase):
     def test_telegram_overdue_explains_last_observation(self):
         after = datetime(2026,12,3,12,tzinfo=WIB)
         self.save(1)
-        self.assertIn("status needs checking",summary(self.db,after,None,"/overdue"))
+        self.assertIn("check BINUS for status",summary(self.db,after,None,"/overdue"))
         self.save(2)
-        self.assertIn("observed overdue",summary(self.db,after,None,"/overdue"))
+        self.assertIn("· overdue",summary(self.db,after,None,"/overdue"))
         self.save(3,status="submitted",raw_status="Submitted")
-        self.assertIn("No matching deadlines",summary(self.db,after,None,"/overdue"))
+        self.assertIn("Nothing overdue",summary(self.db,after,None,"/overdue"))
 
     def test_portal_boundaries(self):
         self.assertEqual(portal_url("https://lms.binus.ac.id.example/"),"")

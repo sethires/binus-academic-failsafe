@@ -237,12 +237,12 @@ class OverdueSummaryTests(DeadlineBase):
             self.db.execute("UPDATE session_availability SET state='Available',end_at=? WHERE session_id='s7'",
                             ((NOW + timedelta(days=1)).isoformat(),))
         block = telegram.overdue_block(self.db, NOW)
-        self.assertIn("Open in the LMS", block)
+        self.assertIn("Still open in BINUS", block)
         self.assertIn("Late Essay", block)
-        self.assertIn("Needs a manual LMS check", block)
+        self.assertIn("Check in BINUS", block)
         self.assertIn("Old Forum", block)
         self.assertNotIn("Closed Quiz", block)
-        self.assertIn("1 past item BINUS marks closed or unavailable (not listed as tasks).", block)
+        self.assertIn("1 past item already closed in BINUS (not listed).", block)
         self.assertNotIn("Future", block)
 
     def test_the_daily_summary_carries_the_overdue_block_and_nothing_extra_is_scheduled(self):
@@ -252,7 +252,7 @@ class OverdueSummaryTests(DeadlineBase):
             telegram.academic_events(self.db, load_settings(), NOW)
         rows = dict(self.db.execute("SELECT event,body FROM telegram_outbox WHERE event LIKE 'daily:%'").fetchall())
         (body,) = rows.values()
-        self.assertIn("Overdue and unresolved:", body)
+        self.assertIn("Overdue\n", body)
         self.assertIn("Old Forum", body)
         self.assertFalse(self.db.execute("SELECT 1 FROM telegram_outbox WHERE event LIKE 'overdue%'").fetchone())
 
@@ -260,11 +260,11 @@ class OverdueSummaryTests(DeadlineBase):
 class PartialNoticeTests(unittest.TestCase):
     def test_partial_notice_separates_fresh_assessments_from_incomplete_materials(self):
         text = telegram.partial_notice("2026-12-16T19:44:24.980104+07:00", 3, 6)
-        self.assertIn("incomplete classroom materials (3 pages", text)
-        self.assertIn("Assessments and deadlines were verified at 16 Dec 19:44 WIB and are current", text)
+        self.assertIn("3 classroom pages could not be read", text)
+        self.assertIn("Deadlines were verified at 16 Dec 19:44 WIB and are current", text)
         self.assertIn("attempt 6", text)
         self.assertNotIn("last verified data is kept", text)
-        self.assertIn("1 page could", telegram.partial_notice(None, 1, 1))
+        self.assertIn("1 classroom page could", telegram.partial_notice(None, 1, 1))
         self.assertIn("this run", telegram.partial_notice(None, 1, 1))
 
 

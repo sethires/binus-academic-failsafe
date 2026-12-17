@@ -139,6 +139,18 @@ class Phase3Tests(unittest.TestCase):
         self.assertEqual((collector.errors,collector.sessions),(0,1))
         self.assertEqual(collector.skipped["not yet available sessions"],1)
 
+    def test_classroom_timeout_is_reported_as_a_timeout_and_other_failures_keep_the_generic_reason(self):
+        from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout
+        course = dict(self.course,sessions=[dict(id="11111111-1111-1111-1111-111111111111",number="1",end_raw=None,end_at=None)])
+        run = store_snapshot(self.db,dict(period="Odd",observed_at="2026-12-03",issues=[],classes=[course],obligations=[]))
+        collector = Collector(Mock(),self.db,run,self.settings)
+        collector.attach, collector.recycle_page = Mock(), Mock()
+        for failure in (PlaywrightTimeout("Page.wait_for_url: Timeout 35000ms exceeded."),PlaywrightError("Target closed")):
+            collector.classroom = Mock(side_effect=failure)
+            collector.collect({"classes":[course],"obligations":[]})
+        reasons = [r[0] for r in self.db.execute("SELECT reason FROM material_errors WHERE run_id=? ORDER BY rowid",(run,))]
+        self.assertEqual(reasons,["The classroom page did not respond in time.","Classroom navigation or schema mismatch."])
+
     def test_snapshot_normalizes_session_end_without_treating_it_as_release_time(self):
         course = dict(self.course,sessions=[dict(id="s",number="1",
             end_raw="2026-12-05T05:30:00Z",end_at="2026-12-05T12:30:00+07:00")])

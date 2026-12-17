@@ -28,7 +28,7 @@ from binus_failsafe.activity import active, counters, usage
 
 VISIBLE_REFRESH_MS = 5 * 60 * 1000
 FRESH_HOURS, STALE_HOURS = 26, 50  # the daily check runs once a day; two missed days is a problem
-LEVEL_WORD = {"ok": "Healthy", "warn": "Check", "bad": "Problem"}
+LEVEL_WORD = {"ok": "OK", "warn": "Attention", "bad": "Problem"}
 LEVEL_COLOR = {"ok": THEME["ok"], "warn": THEME["warn"], "bad": THEME["bad"]}
 
 
@@ -42,40 +42,54 @@ def age_text(stamp, now):
 
 
 def health(now, run, attempt, control, tasks, telegram):
-    """Four plain-language status cells: (title, level, headline, detail). level is ok, warn or bad."""
+    """Plain-language status cells: (title, level, headline, detail). level is ok, warn or bad."""
     cells = []
     verified = date_value(run["observed_at"]) if run else None
     outcome = attempt["outcome"] if attempt else None
     if not verified:
-        cells.append(("Sync", "bad", "Nothing verified yet", "Use Sync now to read your BINUS records."))
+        cells.append(("Data", "bad", "No data yet", "Use Sync now to read your BINUS records."))
     else:
         hours = (now - verified).total_seconds() / 3600
         level = ("bad" if hours >= STALE_HOURS else "warn" if hours >= FRESH_HOURS or outcome not in (None, "complete")
                  or run["material_status"] != "complete" else "ok")
-        detail = f"{timestamp(run['observed_at'])} · materials {run['material_status']}"
-        if outcome not in (None, "complete"):
-            detail += f" · last attempt {outcome}"
-        cells.append(("Sync", level, f"Verified {age_text(verified, now)} ago", detail))
+        partial = run["material_status"] != "complete"
+        errors = run["material_errors"] if "material_errors" in run.keys() else 0
+        if hours >= FRESH_HOURS:
+            headline = "Outdated"
+            detail = "Deadlines may have changed. Use Sync now, or check BINUS directly."
+        elif outcome == "failed":
+            headline = "Last update failed"
+            detail = "Deadlines shown are from " + age_text(verified, now) + " ago. Retrying automatically."
+        elif partial or outcome not in (None, "complete"):
+            headline = "Partly updated"
+            current = "Deadlines are current. " if hours <= 6 else f"Deadlines were last checked {age_text(verified, now)} ago. "
+            detail = current + (
+                f"Materials for {errors} classroom{'s' if errors != 1 else ''} could not be updated; retrying automatically."
+                if errors else "Some classroom materials could not be updated; retrying automatically.")
+        else:
+            headline = "Up to date"
+            detail = "Deadlines, classes and materials are current."
+        cells.append(("Data", level, headline, f"Checked {age_text(verified, now)} ago. " + detail))
     if outcome == "complete":
         cells.append(("Sign-in", "ok", "Valid at last sync", "The last sync reached BINUS without a sign-in request."))
     elif outcome:
-        cells.append(("Sign-in", "warn", "Not confirmed", f"The last sync ended {outcome}. Use Check sign-in."))
+        cells.append(("Sign-in", "warn", "Not confirmed", f"The last sync ended {outcome}. Use Test sign-in to check."))
     else:
-        cells.append(("Sign-in", "warn", "Not checked yet", "Use Check sign-in to test it now."))
+        cells.append(("Sign-in", "warn", "Not checked yet", "Use Test sign-in to check it now."))
     if tasks is None:
-        cells.append(("Scheduler", "bad", "Unavailable", "Windows Task Scheduler could not be read."))
+        cells.append(("Updates", "bad", "Unavailable", "Windows Task Scheduler could not be read."))
     else:
         states = [task["state"] for task in tasks]
         upcoming = [date_value(task["next"]) for task in tasks[:2] if task["next"] and control["enabled"]]
         nxt = timestamp(min(upcoming).isoformat()) if upcoming else "no timed run"
         if -1 in states:
-            cells.append(("Scheduler", "bad", "Not installed", "Use Tools → Monitoring → Enable scheduling."))
+            cells.append(("Updates", "bad", "Not installed", "Use Tools → Monitoring → Enable scheduling."))
         elif not control["enabled"] or 1 in states[:2]:
-            cells.append(("Scheduler", "warn", "Disabled", "Automatic checks are off. Use Enable scheduling."))
+            cells.append(("Updates", "warn", "Off", "Automatic updates are off. Use Tools → Monitoring → Enable scheduling."))
         elif 4 in states[:2]:
-            cells.append(("Scheduler", "ok", "Running now", f"Next check {nxt}"))
+            cells.append(("Updates", "ok", "Running now", f"Next automatic update {nxt}"))
         else:
-            cells.append(("Scheduler", "ok" if states[0] in (2, 3) else "warn", "Active", f"Next check {nxt}"))
+            cells.append(("Updates", "ok" if states[0] in (2, 3) else "warn", "Automatic", f"Next automatic update {nxt}"))
     cells.append(("Telegram", *telegram))
     return cells
 
@@ -86,7 +100,7 @@ def snapshot(metrics=True, task_cache=None, force=False):
         db.row_factory = sqlite3.Row
         db.execute("BEGIN")
         groups = records(db)
-        run = db.execute("SELECT observed_at,material_status FROM sync_runs ORDER BY id DESC LIMIT 1").fetchone()
+        run = db.execute("SELECT observed_at,material_status,material_errors FROM sync_runs ORDER BY id DESC LIMIT 1").fetchone()
         control = db.execute("SELECT enabled,last_finished,last_result FROM scheduler_state WHERE id=1").fetchone()
         last_attempt = None
         if db.execute("SELECT 1 FROM sqlite_master WHERE name='sync_attempt_log'").fetchone():
@@ -149,7 +163,7 @@ class Dashboard:
         strip = ttk.Frame(main)
         strip.pack(fill="x", pady=(0, px(10)))
         self.cells = {}
-        for column, title in enumerate(("Sync", "Sign-in", "Scheduler", "Telegram", "Calendar")):
+        for column, title in enumerate(("Data", "Sign-in", "Updates", "Telegram", "Calendar")):
             strip.columnconfigure(column, weight=1, uniform="cells")
             card = ttk.Frame(strip, style="Card.TFrame", padding=(px(12), px(6)))
             card.grid(row=0, column=column, sticky="nsew", padx=(0 if column == 0 else px(8), 0))
@@ -181,8 +195,8 @@ class Dashboard:
         self.details = ttk.Label(main, style="Small.TLabel", justify="left")
         self.foot = foot
         self.workspace = Workspace(main, self.feedback, self.sync_now, refresh_batch=lambda: self.refresh(False))
-        ttk.Button(self.cells["Sign-in"][0].master, text="Check", style="Quiet.TButton",
-                   command=lambda: self.workspace.run("Check sign-in", "auth-check")).pack(side="right", padx=(0, 8))
+        ttk.Button(self.cells["Sign-in"][0].master.master, text="Test sign-in", style="Quiet.TButton",
+                   command=lambda: self.workspace.run("Check sign-in", "auth-check")).pack(anchor="w", pady=(4, 0))
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.timer = None
         self.task_cache = {}
@@ -263,20 +277,21 @@ class Dashboard:
                                           creationflags=subprocess.CREATE_NO_WINDOW)
         except OSError:
             self.diagnostic.close()
-            self.feedback.configure(text="Could not start the sync worker.")
+            self.feedback.configure(text="Could not start the sync. Try again in a moment.")
             return
         self.sync_button.state(["disabled"])
         self.workspace.set_sync_available(False)
-        self.feedback.configure(text="Sync started. You can close the dashboard while it runs.")
+        self.feedback.configure(text="Sync started. You can close this window; it keeps running.")
         def finished(code):
             self.child = None
-            message = {0:"Sync complete.", 3:"Partial sync. A follow-up check may be needed."}.get(
-                code,"Sync could not finish. Check for another running sync or a sign-in request.")
+            message = {0:"Sync finished. Everything is up to date.",
+                       3:"Sync finished, but some classroom materials could not be updated. Deadlines are current; it will retry automatically."}.get(
+                code,"Sync could not finish. Another sync may be running, or BINUS needs you to sign in (Tools → Check sign-in).")
             self.diagnostic.seek(0)
             error = self.diagnostic.read(8192).decode(errors="replace").strip()
             self.diagnostic.close()
             if code and re.fullmatch(r"LMS (cards|roster|sessions) response returned HTTP \d{3}\.|Another session operation is in progress\.",error):
-                message = error + " Showing the last verified snapshot."
+                message = error + " Showing your last saved data."
             self.feedback.configure(text=message)
             self.sync_button.state(["!disabled"])
             self.workspace.set_sync_available(True)
@@ -309,7 +324,7 @@ class Dashboard:
         self.reading = True
         self.refresh_needed = False
         self.button.state(["disabled"])
-        self.footer.configure(text="Checking local records and Windows tasks…")
+        self.footer.configure(text="Checking your saved data…")
         job = self.pool.submit(snapshot,self.expanded.get(),self.task_cache,force)
         def finish():
             if not job.done():
@@ -324,10 +339,10 @@ class Dashboard:
                 self.sync_button.state(["disabled" if busy else "!disabled"])
                 self.workspace.set_sync_available(not busy)
                 self.workspace.update(view["groups"])
-                self.footer.configure(text="Checked " + datetime.now(WIB).strftime("%H:%M:%S WIB") + "  ·  refreshes every 5 min while visible  ·  F5 to refresh now")
+                self.footer.configure(text="Checked " + datetime.now(WIB).strftime("%H:%M") + "  ·  refreshes every 5 minutes  ·  F5 to refresh now")
             except Exception:
-                self.state.configure(text="Local data unavailable")
-                self.footer.configure(text="The academic database could not be read. Press F5 to retry.")
+                self.state.configure(text="Data unavailable")
+                self.footer.configure(text="Your saved data could not be read. Press F5 to try again.")
             self.button.state(["!disabled"])
             self.reading = False
             if self.visible:
