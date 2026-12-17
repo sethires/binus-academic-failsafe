@@ -9,6 +9,13 @@ integrations need a maintainer's prior agreement in an issue.
 3. A failed or partial LMS read must keep uncertain status; never assume completion.
 4. Keep changes small and focused. Do not change behaviour in a refactor.
 
+## Licensing of contributions
+This project is licensed under the [MIT License](LICENSE). By submitting a contribution you confirm that you wrote it or
+have the right to submit it, and you agree that it is licensed under the same MIT License. Do not submit code, text or
+assets taken from sources whose license is incompatible with MIT (for example copyleft code such as GPL/AGPL, or material with
+no license), and do not copy third-party code into the repository without a compatible license and a note in
+[docs/dependencies.md](docs/dependencies.md). Contributors keep the copyright in their own contributions.
+
 ## Workflow
 1. Fork or branch from `main`: `git switch -c fix/short-name`.
 2. Install: `.\scripts\install.ps1`. Run the offline tests (sandboxed) before pushing.
