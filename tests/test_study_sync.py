@@ -293,7 +293,7 @@ class DashboardTests(SyncCase):
             self.db.execute("UPDATE study_batch SET state='Finished'")
         self.clock.advance(10)
         w.tick()
-        self.assertIn("Last batch", self.sent("editMessageText")[-1].kwargs["text"])
+        self.assertIn("Last run", self.sent("editMessageText")[-1].kwargs["text"])
 
     def test_study_command_message_becomes_the_live_dashboard(self):
         self.bot.call.side_effect = lambda method, **f: {"message_id": 777}
@@ -313,7 +313,7 @@ class ConcurrencyAndCostTests(SyncCase):
             second = ui.study_start(other, "all")
         self.assertEqual(launch.call_count, 1)
         self.assertIn("started", first)
-        self.assertIn("already active", second)
+        self.assertIn("already processing", second)
 
     def test_pause_then_resume_from_opposite_sides_converge(self):
         jobs.request(self.db, "Pause")

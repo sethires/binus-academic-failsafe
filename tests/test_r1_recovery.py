@@ -137,7 +137,7 @@ class StaleDataTests(unittest.TestCase):
         self.assertEqual(len(first), 1)
         body = next(iter(first.values()))
         self.assertIn("1 day old", body)
-        self.assertIn("15 Dec 13:00 WIB", body)
+        self.assertIn("15 Dec 13:00", body)
         self.assertEqual(self.events(self.verified + timedelta(hours=30)), first)
         self.assertEqual(self.events(self.verified + timedelta(hours=40)), first)
         second = self.events(self.verified + timedelta(hours=49))

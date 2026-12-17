@@ -111,7 +111,7 @@ class RecordingFailureTests(unittest.TestCase):
         later = NOW + timedelta(seconds=200)
         telegram.record_transport(Broken(sqlite3.OperationalError("database is locked")), "poll", 456, later, sleep=lambda s: None)
         label = telegram.transport_health(self.db, later + timedelta(seconds=5))
-        self.assertEqual((label[0], label[1]), ("warn", "Health recording failing"))
+        self.assertEqual((label[0], label[1]), ("warn", "Status recording problem"))
         telegram.record_transport(self.db, "poll", 456, later + timedelta(seconds=10))
         self.assertEqual(telegram.transport_health(self.db, later + timedelta(seconds=11))[1], "Connected")
         old = NOW + telegram.timedelta(seconds=telegram.RECORD_FAILURE_WINDOW + 4000)
@@ -121,7 +121,7 @@ class RecordingFailureTests(unittest.TestCase):
         with self.db:
             self.db.execute("DROP TABLE telegram_transport")
         state = telegram.transport_health(self.db, NOW)
-        self.assertEqual((state[0], state[1]), ("warn", "Transport evidence unreadable"))
+        self.assertEqual((state[0], state[1]), ("warn", "Status unavailable"))
 
 
 class ListenerResilienceTests(unittest.TestCase):

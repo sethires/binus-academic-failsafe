@@ -10,12 +10,12 @@ from .priority import INCOMPLETE, RESOLVED, class_events, covered_attendance, is
 from .settings import PORTALS, Schedule, load_settings, secure_host
 
 COLUMNS = {
-    "Upcoming": ("Due (Jakarta)", "Item", "Type", "Course", "LMS status", "Opens"),
+    "Upcoming": ("Due (Jakarta)", "Item", "Type", "Course", "BINUS status", "Opens"),
     "Study Materials": ("Resource", "Type", "Course", "Session", "BINUS status", "Processing"),
     "Overdue & missed": ("Deadline", "Item", "Type", "Course", "Evidence", "Opens"),
-    "All assignments": ("Deadline", "Item", "Type", "Course", "LMS status", "Opens"),
+    "All assignments": ("Deadline", "Item", "Type", "Course", "BINUS status", "Opens"),
     "Courses": ("Course", "Title", "Component", "Assignments"),
-    "Sync history": ("Started / snapshot", "Result", "Materials", "Sessions", "Errors"),
+    "Sync history": ("Started", "Result", "Materials", "Sessions", "Problems"),
 }
 
 
@@ -138,18 +138,19 @@ def calendar_states(db, events, now):
 def calendar_cell(db, now):
     """Status card for Google Calendar scheduling: (title, level, headline, detail)."""
     if not calendar_ready(db):
-        return ("Calendar", "warn", "Not set up", "Links only. See docs/google-calendar-setup.md.")
+        return ("Calendar", "warn", "Not set up", "Add to Calendar links still work. Setting it up is optional.")
     from . import calendar_sync
     line, detail = calendar_sync.status_text(db, now.timestamp())
     status = calendar_sync.account(db)["status"]
     level = "ok" if status == "ok" and "expires soon" not in line else "warn" if status in ("not_configured", "needs_authorization", "transient") or "expires soon" in line else "bad"
     failed = db.execute("SELECT count(*) FROM calendar_items WHERE state IN ('failed','missing')").fetchone()[0]
     busy = db.execute("SELECT count(*) FROM calendar_jobs WHERE state IN ('pending','running')").fetchone()[0]
-    headline = line.replace("Calendar API: ", "").capitalize()
+    headline = line.replace("Google Calendar ", "", 1)
+    headline = headline[:1].upper() + headline[1:]
     if status == "ok" and busy:
         headline = "Scheduling…"
     elif status == "ok" and failed:
-        level, headline = "warn", f"{failed} class(es) need attention"
+        level, headline = "warn", f"{failed} class{'es' if failed != 1 else ''} need attention"
     return ("Calendar", level, headline, detail)
 
 
@@ -269,9 +270,9 @@ def records(db, now=None, bands=None):
         pk, title, code, raw = r["pk"], r["title"], r["course_code"], r["raw_status"] or "Unverified"
         due, seen = date_value(r["due"]), date_value(r["last_seen"])
         current = r["last_seen"] == stamp
-        detail = (f"{title}\n{code}   ·   {r['category']}   ·   {r['mode']}\n\nDeadline   {timestamp(r['due'])}"
-                  f"\nLMS status   {raw}\nLast observed   {timestamp(r['last_seen'])}\n\n"
-                  + (plain(r["instructions"]) or "No instructions stored for this assignment.")
+        detail = (f"{title}\n{courses.get(code, code)}   ·   {r['category']}   ·   {r['mode']}\n\nDeadline   {timestamp(r['due'])}"
+                  f"\nBINUS status   {raw}\nLast checked   {timestamp(r['last_seen'])}\n\n"
+                  + (plain(r["instructions"]) or "No instructions saved for this assignment.")
                   + "\n\nStatus and deadline changes\n" + "\n".join(history[pk]))
         identity = detail_identity(r["direct_url"] or "")
         direct = r["direct_url"] if identity and (identity[0],identity[2])==(r["class_id"],r["session_id"]) else ""
@@ -316,8 +317,8 @@ def records(db, now=None, bands=None):
         verified = date_value(e["verified_at"])
         detail = (f"Virtual class \u00b7 {e['label']}\n{e['course']} ({e['component']})\n\n"
                   f"Starts   {timestamp(e['start'].isoformat())}\nEnds   {timestamp(e['end'].isoformat())}\n"
-                  f"Delivery mode   {e['mode']}\n\nScheduled attendance, not a submission deadline. "
-                  f"Schedule last verified {timestamp(e['verified_at'])}.")
+                  f"Delivery mode   {e['mode']}\n\nA class to attend, not something to submit. "
+                  f"Times confirmed with BINUS {timestamp(e['verified_at'])}.")
         mark = marks.get(f"class:{e['class_id']}:{e['session_id']}", "none")
         groups["Upcoming"].append(Entry(f"class/{e['key']}",(class_when(e,now),f"{e['label']} \u00b7 virtual class",
             "Virtual class",courses.get(e["course_code"],e["course_code"]),

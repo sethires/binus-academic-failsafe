@@ -17,14 +17,14 @@ from .telegram_api import Bot, credential
 RUNTIME = [str(ROOT / ".venv/Scripts/python.exe"), "-E", "-s", "-X", "utf8", "-m", "binus_failsafe"]
 HINT = {
     "Upcoming": "Select a deadline to see instructions or open BINUS.",
-    "Overdue & missed": "Open a row for dated LMS evidence. A completed entry alone cannot tell us whether you submitted late.",
-    "All assignments": "Every assessment in the latest verified snapshot, including completed work and undated items.",
-    "Courses": "Open a class component to visit its verified BINUS course page.",
-    "Sync history": "The latest 100 sync attempts and earlier saved snapshots. Open a row for its result, transfers and material errors.",
+    "Overdue & missed": "Open a row to see what BINUS showed. A completed entry alone cannot tell us whether you submitted late.",
+    "All assignments": "Every assessment BINUS listed at the last update, including completed work and undated items.",
+    "Courses": "Open a class to visit its BINUS course page.",
+    "Sync history": "The latest 100 updates. Open a row to see its result, downloads and any problems.",
 }
 EMPTY = {
-    "Upcoming": "No upcoming unfinished assignments in the latest snapshot.",
-    "Overdue & missed": "No overdue or potentially missed work in the available records.",
+    "Upcoming": "Nothing upcoming. You are all caught up.",
+    "Overdue & missed": "Nothing overdue or possibly missed.",
 }
 
 
@@ -124,14 +124,14 @@ NAVIGATION = {
 LABELS = {"Upcoming": "To do", "Overdue & missed": "Overdue history", "All assignments": "All items",
           "Study Materials": "Process materials"}
 HINT.update({
-    "Upcoming": "Rows are shaded by urgency. Virtual classes are scheduled attendance; the rest are deadlines. "
-                "'Assignment page' is a verified direct link; 'Classroom' or 'Class list (no direct link)' is the fallback.",
-    "Overdue & missed": "Past deadlines that were not completed when last seen. Open a row for the dated LMS evidence.",
-    "All assignments": "Every assessment in the latest verified snapshot, including completed work.",
-    "Study Materials": "BINUS status = completion recorded by the LMS. "
-                       "Processing = whether Process All can handle it now.",
+    "Upcoming": "Deadlines and virtual classes, shaded by urgency. 'Assignment page' opens the exact item; "
+                "'Classroom' or 'Class list' opens the nearest page BINUS offers.",
+    "Overdue & missed": "Past deadlines that were not completed when last seen. Open a row to see what BINUS showed.",
+    "All assignments": "Every assessment BINUS listed at the last update, including completed work.",
+    "Study Materials": "BINUS status is what BINUS has recorded as completed. "
+                       "Processing shows whether Process All can handle the item now.",
 })
-EMPTY["Study Materials"] = "No matching study materials in the saved classroom records."
+EMPTY["Study Materials"] = "No materials"
 STUDY_FILTERS = {"All materials":None,"Lecture notes":"Lecture Notes","Slides":"Slide","Videos":"Video",
                  "Supplementary materials":"Supporting Material","Other resources":""}
 TIER_TAGS = {"overdue": THEME["overdue"], "urgent": THEME["urgent"], "soon": THEME["soon"]}
@@ -301,9 +301,9 @@ class Workspace:
         self.table = ttk.Treeview(frame,columns=cols,show="headings",selectmode="browse")
         for col in cols:
             wide = col in WIDE
-            width = (280 if col in ("Item","Resource","Material") else 220 if col=="Course" else
-                     240 if col=="Due (Jakarta)" else 190 if col in ("Deadline","Evidence","Opens","Started / snapshot") else
-                     150 if col in ("Type","Kind") else 110)
+            width = (250 if col in ("Item","Resource","Material") else 190 if col=="Course" else
+                     200 if col=="Due (Jakarta)" else 170 if col in ("Deadline","Evidence","Started") else
+                     150 if col=="BINUS status" else 120 if col in ("Type","Kind","Opens","Processing") else 100)
             self.table.heading(col,text=col,anchor="w")
             self.table.column(col,width=self.px(width),minwidth=self.px(70),stretch=wide)
         for tier,color in TIER_TAGS.items():

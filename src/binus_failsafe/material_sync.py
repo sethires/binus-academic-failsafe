@@ -448,8 +448,10 @@ class Collector:
             except (MaterialError, DiscoveryError) as exc:
                 self.error(c["course_code"] + " " + c["component"], str(exc), exc)
             except (BrowserError, KeyError, ValueError, TypeError) as exc:
-                self.error(c["course_code"] + " " + c["component"],
-                           "Classroom navigation or schema mismatch.", exc)
+                # A page-operation timeout is reported as such; the generic text hid the real cause.
+                reason = ("The classroom page did not respond in time." if isinstance(exc, TimeoutError) or
+                          type(exc).__name__ == "TimeoutError" else "Classroom navigation or schema mismatch.")
+                self.error(c["course_code"] + " " + c["component"], reason, exc)
         self.recycle_page()
         for a in sorted(report["obligations"],key=lambda row:(row["class_id"],row["session_id"] or "")):
             if (not a.get("has_instruction_files") and not deadline_candidate(a, datetime.now(WIB))

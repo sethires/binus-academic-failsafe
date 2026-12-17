@@ -45,7 +45,7 @@ Fallback only if Personal mode is unavailable: an External app must be published
 
 ## Day-to-day
 
-- Classes list: indicator beside every class (⚪ not scheduled, 📆 Calendar reminder, ⏰ alarm trigger set with phone check pending, ❌ failed, 🔄 needs update). **Schedule all** shows a preview first. **Preferences** sets the reminder (default 30 minutes), the proposed alarm time (default 10) and automatic scheduling of newly discovered classes (off by default).
+- Classes list: indicator beside every class (⚪ not on calendar, 📆 on calendar, ⏰ with phone alarm, ❌ failed, 🔄 needs update). **Schedule all** shows a preview first. **Preferences** sets the reminder (default 30 minutes), the proposed alarm time (default 10) and automatic scheduling of newly discovered classes (off by default).
 - If authorization expires or is revoked you get one Telegram message, and the Classes screen and the dashboard Calendar card show the reason. Links keep working. Fix: `.\binus.ps1 calendar-authorize`.
 - Revoking access yourself: https://myaccount.google.com/permissions, then run `calendar-authorize` again.
 

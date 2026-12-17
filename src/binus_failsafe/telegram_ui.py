@@ -13,6 +13,7 @@ from urllib.parse import quote
 from .discovery import WIB, date_value
 from .priority import RESOLVED, active_rows, class_events, covered_attendance, is_covered_attendance, priority
 from .settings import PORTALS, secure_host
+from .status_report import age_text, counter_text, course_titles, human_size, report, short
 from .telegram_api import Rejected, TelegramError, private_owner
 
 PAGE = 5
@@ -63,12 +64,14 @@ def latest_run(db):
 def obligations(db, now, settings):
     """Unfinished dated obligations from the latest verified snapshot, earliest first."""
     covered = covered_attendance(class_events(db, now))
+    names = course_titles(db)
     found = []
     for r in active_rows(db):
         due = date_value(r["due"])
         if r["status"] in RESOLVED or not due or (due > now and is_covered_attendance(r, covered)):
             continue
-        found.append(dict(pk=r["pk"], due=due, course=r["course_code"], title=r["title"],
+        found.append(dict(pk=r["pk"], due=due, course=r["course_code"], course_name=names.get(r["course_code"], r["course_code"]),
+                          title=r["title"],
                           tier=priority(r, now, settings.schedule), status=r["raw_status"], row=r))
     return sorted(found, key=lambda o: o["due"])
 
@@ -86,6 +89,14 @@ def assignment_url(db, pk):
         return direct[0]
     row = db.execute("SELECT source_url FROM assignments WHERE pk=?", (pk,)).fetchone()
     return portal(row[0]) if row else ""
+
+
+TIER_LABEL = {"critical": "Very urgent", "emergency": "Urgent", "high": "Soon", "approaching": "Coming up",
+              "upcoming": "Not urgent", "expired": "Past due", "unverified": "Deadline not confirmed"}
+
+
+def class_kind(event):
+    return "Virtual class" if "virtual" in (event["mode"] or "").lower() else "Class"
 
 
 def class_key(event):
@@ -124,7 +135,7 @@ def deadline_event(db, pk, now, settings):
 def class_event_entry(event):
     link = portal(event["source_url"])
     return (f"[BINUS] {event['course_code']} {event['label']} (virtual class)", event["start"], event["end"],
-            f"{event['course']} \u00b7 scheduled attendance" + (f"\n{link}" if link else ""))
+            f"{event['course']} \u00b7 virtual class" + (f"\n{link}" if link else ""))
 
 
 def calendar_buttons(db, kind, ref, now, settings):
@@ -141,8 +152,20 @@ def calendar_buttons(db, kind, ref, now, settings):
     return [link_button("📆 Add to Calendar", calendar_link(*entry)), button("⏰ Set reminder", code)]
 
 
-def reminder_screen(db, kind, ref, minutes, now, settings):
-    """Menu of offsets, or the link for one offset: a 15-minute calendar event at (start or due) minus the offset."""
+DAY_CHOICES = (0, 1, 2, 3)
+TIME_CHOICES = ("0700", "0800", "0900", "1200", "1800", "2000")
+
+
+def reminder_link(entry, moment, back):
+    link = calendar_link("⏰ " + entry[0], moment, moment + timedelta(minutes=15), entry[3])
+    return (f"⏰ Reminder for {moment:%a %d %b %H:%M} WIB\nTap to save it in Google Calendar. "
+            "It then alerts your phone even when the laptop is off.",
+            [[link_button("📆 Save reminder", link)], [button("◀ Back", back)]])
+
+
+def reminder_screen(db, kind, ref, minutes, now, settings, clock=None):
+    """Offsets, then a guided custom time (day, then hour), then the link: a 15-minute calendar event."""
+    letter = "d" if kind == "deadline" else "e"
     back = f"d:{ref}:u" if kind == "deadline" else f"e:{ref}"
     if kind == "deadline":
         entry = deadline_event(db, int(ref), now, settings)
@@ -154,36 +177,68 @@ def reminder_screen(db, kind, ref, minutes, now, settings):
     if not entry:
         return "That item is no longer scheduled.", [[button("◀ Back", back)]]
     key = "deadline" if kind == "deadline" else "class"
+    here = f"r:{letter}:{ref}"
     if minutes is None:
-        rows = [[button(label, f"r:{'d' if kind == 'deadline' else 'e'}:{ref}:{m}") for m, label in OFFSETS[key][i:i + 2]]
-                for i in range(0, 4, 2)]
-        rows.append([button("✏️ Custom time", f"r:{'d' if kind == 'deadline' else 'e'}:{ref}:c")])
+        rows = [[button(label, f"{here}:{m}") for m, label in OFFSETS[key][i:i + 2]] for i in range(0, 4, 2)]
+        rows.append([button("✏️ Pick a day and time", f"{here}:c")])
         rows.append([button("◀ Back", back)])
-        return f"⏰ Remind me before\n{entry[0]}\n{target:%a %d %b %H:%M} WIB", rows
+        what = "before it is due" if kind == "deadline" else "before it starts"
+        return f"⏰ Remind me {what}\n{entry[0]}\n{target:%a %d %b %H:%M} WIB", rows
     if minutes == "c":
+        days = [(n, target - timedelta(days=n)) for n in DAY_CHOICES if (target - timedelta(days=n)).date() >= now.date()]
+        rows = [[button("Same day" if n == 0 else f"{n} day{'s' if n > 1 else ''} before ({day:%a %d %b})", f"{here}:c{n}")]
+                for n, day in days]
+        rows.append([button("◀ Back", here)])
         sample = (target - timedelta(hours=2)).strftime("%Y-%m-%d %H:%M")
-        return (f"Send this message with your time:\n/remind {ref if kind == 'deadline' else 'class ' + ref} {sample}\n"
-                "(Jakarta time, 24-hour clock.)", [[button("◀ Back", back)]])
-    when = target - timedelta(minutes=int(minutes))
-    if when <= now:
-        return "That time has already passed. Pick a shorter offset.", [[button("◀ Back", f"r:{'d' if kind == 'deadline' else 'e'}:{ref}")]]
-    link = calendar_link("⏰ " + entry[0], when, when + timedelta(minutes=15), entry[3])
-    return (f"Reminder event for {when:%a %d %b %H:%M} WIB. Tap, then Save in Google Calendar; "
-            "it notifies your phone even when the laptop is off.",
-            [[link_button("📆 Create reminder event", link)], [button("◀ Back", back)]])
+        typed = f"/remind {ref if kind == 'deadline' else 'class ' + ref} {sample}"
+        return f"✏️ Which day?\n{entry[0]}\n{target:%a %d %b %H:%M} WIB\n\nOr type: {typed}", rows
+    if minutes.startswith("c") and minutes[1:].isdigit():
+        n = int(minutes[1:])
+        day = (target - timedelta(days=n)).date()
+        if clock is None:
+            times = [t for t in TIME_CHOICES if datetime.combine(day, datetime.strptime(t, "%H%M").time(), WIB) > now
+                     and datetime.combine(day, datetime.strptime(t, "%H%M").time(), WIB) < target]
+            rows = [[button(f"{t[:2]}:{t[2:]}", f"{here}:{minutes}:{t}") for t in times[i:i + 3]] for i in range(0, len(times), 3)]
+            rows.append([button("◀ Back", f"{here}:c")])
+            note = "" if times else "\nNo preset time fits before it starts. Go back and pick another day."
+            return f"🕐 What time on {day:%a %d %b}?{note}", rows
+        if clock not in TIME_CHOICES:
+            return "That time is not available.", [[button("◀ Back", f"{here}:c")]]
+        moment = datetime.combine(day, datetime.strptime(clock, "%H%M").time(), WIB)
+        if moment <= now or moment >= target:
+            return "That time has passed or is after the item. Pick another.", [[button("◀ Back", f"{here}:{minutes}")]]
+        return reminder_link(entry, moment, here)
+    if not minutes.isdigit():
+        return "That reminder time is not available.", [[button("◀ Back", here)]]
+    moment = target - timedelta(minutes=int(minutes))
+    if moment <= now:
+        return "That time has already passed. Pick a shorter offset.", [[button("◀ Back", here)]]
+    return reminder_link(entry, moment, back)
 
 
-def calendar_status(db=None):
+def calendar_status(db=None, now=None):
+    """Google Calendar: connection, what is scheduled automatically and the reminder choice."""
     from . import calendar_sync as cs
-    api = ""
-    if db is not None:
-        line, detail = cs.status_text(db)
-        api = f"{line}\n{detail}\n\n"
-    return ("📆 Google Calendar\n" + api +
-            "Classes: open Classes, then Schedule all, or Schedule on a single class. Preferences set the reminder and the "
-            "proposed phone alarm time. When the API is unavailable the Add to Calendar and Set reminder links keep working "
-            "(they make ordinary events: edit or delete them in Google Calendar).\n"
-            "Custom time: /remind <deadline number> 2026-12-09 07:30")
+    from .telegram_calendar import REMINDER_LABEL
+    if db is None:
+        return "📆 Google Calendar\nOpen Classes to add a class to your calendar."
+    line, detail = cs.status_text(db)
+    p = cs.prefs(db)
+    lines = ["📆 Google Calendar", f"{'✅' if cs.account(db)['status'] == 'ok' else '⚠️'} {line}", detail]
+    if cs.account(db)["status"] in ("ok", "transient"):
+        plan = cs.plan(db, now or datetime.now(WIB))
+        lines.append(f"🎥 Classes: {plan['scheduled']} of {plan['total']} on your calendar · new classes are added "
+                     + ("automatically" if p["auto"] else "when you tap Schedule"))
+        if plan["failed"]:
+            lines.append(f"❌ {plan['failed']} could not be scheduled. Open Classes to retry.")
+        events = db.execute("SELECT count(*) FROM calendar_items WHERE item_key LIKE 'deadline:%' "
+                            "AND state NOT IN ('failed','missing')").fetchone()[0]
+        lines.append("⏳ Deadlines: " + (f"{events} on your calendar · kept in step after each update" if p["deadlines"]
+                                         else "not added to your calendar"))
+        lines.append(f"⏰ Class reminder: {REMINDER_LABEL.get(p['reminder_min'], str(p['reminder_min']) + ' min')} before")
+    elif "Add to Calendar" not in detail:
+        lines.append("Add to Calendar links on each class and deadline still work.")
+    return "\n".join(lines)
 
 
 # ---- status ------------------------------------------------------------------------------------------------
@@ -193,28 +248,22 @@ def study_line(db):
     batch = snapshot(db)
     if batch["state"] in ACTIVE:
         title = f" · {batch['current_title'][:40]}" if batch["current_title"] else ""
-        return f"Study {batch['state']} {batch['processed']}/{batch['total']}{title}"
-    return "Study idle"
+        return f"Study {batch['state'].lower()}: {batch['processed']} of {batch['total']} done{title}"
+    return ""
 
 
 def operation_line(db):
     control = db.execute("SELECT last_result FROM scheduler_state WHERE id=1").fetchone()
-    running = "Sync running" if control and control[0] == "running" else "No sync running"
-    return f"{running} · {study_line(db)}"
+    parts = ["Updating from BINUS…" if control and control[0] == "running" else "", study_line(db)]
+    return " · ".join(p for p in parts if p) or "Ready"
 
 
-def health(db, now):
-    control = db.execute("SELECT * FROM scheduler_state WHERE id=1").fetchone()
-    verified = latest_run(db)
-    if not verified:
-        return "❌ No verified snapshot yet"
-    age = now - verified
-    text = f"verified {when(verified, now)} ({ago(age)} ago)"
-    if control["last_result"] in ("failed", "partial") or control["failures"]:
-        return f"⚠️ Last sync {control['last_result']} · {text}"
-    if age > timedelta(hours=26):
-        return f"⚠️ Data may be outdated · {text}"
-    return f"✅ Healthy · {text}"
+def health(db, now, detail=False):
+    """One line for browsing screens; with detail=True, the lines that explain what is and is not current."""
+    info = report(db, now)
+    icon = {"ok": "✅", "none": "❌", "updating": "🔄"}.get(info["level"], "⚠️")
+    line = f"{icon} {info['headline']}"
+    return line + ("\n" + "\n".join(info["lines"]) if detail and info["lines"] else "")
 
 
 # ---- screens: each returns (text, keyboard rows) ---------------------------------------------------------
@@ -236,11 +285,16 @@ def home(db, now, settings):
     overdue, today, upcoming = split(items, now)
     events = class_events(db, now)
     todays = [e for e in events if e["start"].date() == now.date()]
-    lines = [f"🎓 BINUS Fail-Safe · {now:%a %d %b %H:%M}", health(db, now), "",
-             f"Today: {len(today)} due · {len(todays)} class" + ("es" if len(todays) != 1 else ""),
-             f"Upcoming deadlines: {len(upcoming)} · Overdue: {len(overdue)}"]
-    lines.append("Next class: " + (f"{when(events[0]['start'], now)} · {events[0]['course_code']} {events[0]['label']}"
-                                   if events else "none scheduled"))
+    info = report(db, now)
+    lines = [f"🎓 BINUS Fail-Safe · {now:%a %d %b %H:%M}", health(db, now)]
+    if info["level"] not in ("ok", "none", "updating"):
+        lines.append(info["lines"][0] + " Details: 🩺 System.")
+    lines += ["", f"📅 Today: {len(today)} due · {len(todays)} class" + ("es" if len(todays) != 1 else ""),
+              f"⏳ Upcoming: {len(upcoming)} deadline" + ("s" if len(upcoming) != 1 else "")]
+    if overdue:
+        lines.append(f"⚠️ Overdue: {len(overdue)}")
+    lines.append("🎥 Next class: " + (f"{when(events[0]['start'], now)} · {short(events[0]['course'], 28)} ({events[0]['label']})"
+                                      if events else "none scheduled"))
     lines += ["", operation_line(db)]
     rows = [[button(t, d) for t, d in row] for row in HOME_BUTTONS]
     if overdue:
@@ -249,7 +303,7 @@ def home(db, now, settings):
 
 
 def deadline_label(item, now):
-    return f"{when(item['due'], now)} · {item['course']} · {item['title']}"[:60]
+    return f"{when(item['due'], now)} · {short(item['course_name'], 18)} · {item['title']}"[:60]
 
 
 def paged(items, page, make_button, nav):
@@ -270,9 +324,9 @@ def deadlines(db, now, settings, page=0, overdue_only=False, today_only=False):
                          (today, "m:t", "📅 Due today") if today_only else (upcoming, "m:u", "⏳ Upcoming deadlines"))
     code = {"m:o": "o", "m:t": "t", "m:u": "u"}[nav]
     rows, page = paged(shown, page, lambda o: button(deadline_label(o, now), f"d:{o['pk']}:{code}"), nav)
-    text = f"{title} ({len(shown)})\nVerified {when(latest_run(db), now) if latest_run(db) else 'never'}"
+    text = f"{title} ({len(shown)})\n{health(db, now)}"
     if not shown:
-        text += "\nNothing here in the verified snapshot."
+        text += "\n" + ("No overdue items." if overdue_only else "Nothing due today." if today_only else "No upcoming deadlines.")
     if overdue_only is False and today_only is False and overdue:
         rows.append([button(f"⚠️ Overdue ({len(overdue)})", "m:o:0")])
     rows.append(home_row())
@@ -283,21 +337,23 @@ def today(db, now, settings, page=0):
     """Today's unfinished deadlines and still-pending classes, in separate sections. Empty only when both are empty."""
     due = split(obligations(db, now, settings), now)[1]
     todays = [e for e in class_events(db, now) if e["start"].date() == now.date()]
-    verified = latest_run(db)
-    lines = [f"📅 Today · {now:%a %d %b}", f"Verified {when(verified, now) if verified else 'never'}",
-             "", f"⏳ Due today ({len(due)})"]
+    lines = [f"📅 Today · {now:%a %d %b}", health(db, now), "", f"⏳ Due today ({len(due)})"]
     if not due:
-        lines.append("No unfinished deadlines due today.")
+        lines.append("Nothing due today.")
     rows, page = paged(due, page, lambda o: button(deadline_label(o, now), f"d:{o['pk']}:t"), "m:t")
+    lines += [f"{o['due']:%H:%M} · {short(o['course_name'], 30)} · {short(o['title'], 50)}"
+              for o in due[page * PAGE:(page + 1) * PAGE]]
     lines += ["", f"🎥 Classes today ({len(todays)})"]
     if not todays:
-        lines.append("No classes scheduled today.")
+        lines.append("No classes today.")
     for e in todays:
-        lines.append(f"{e['start']:%H:%M}–{e['end']:%H:%M} WIB · {e['course_code']} ({e['component']}) · {e['label']}"
-                     f" · schedule verified {date_value(e['verified_at']):%d %b %H:%M}")
-        rows.append([button(f"🎥 {e['start']:%H:%M} · {e['course_code']} · {e['label']}"[:60], f"e:{class_key(e)}")])
+        lines.append(f"{e['start']:%H:%M}–{e['end']:%H:%M} · {short(e['course'], 30)} ({e['component']}) · {e['label']}"
+                     f" · {class_kind(e)}")
+        rows.append([button(f"🎥 {e['start']:%H:%M} · {short(e['course'], 22)} · {e['label']}"[:60], f"e:{class_key(e)}")])
+    if todays:
+        lines.append("Class times are the last ones confirmed with BINUS.")
     if not due and not todays:
-        lines += ["", "Nothing due and no classes today in the verified snapshot."]
+        lines += ["", "Nothing due and no classes today."]
     rows.append(home_row())
     return "\n".join(lines)[:3900], rows
 
@@ -311,9 +367,9 @@ def courses(db, now, page=0):
     latest = "(SELECT observed_at FROM sync_runs ORDER BY id DESC LIMIT 1)"
     found = db.execute(f"""SELECT DISTINCT k.course_code,c.title FROM classes k JOIN courses c
         ON (c.period_id,c.code)=(k.period_id,k.course_code) WHERE k.last_seen={latest} ORDER BY c.title""").fetchall()
-    rows, page = paged(found, page, lambda c: button(f"{c['course_code']} · {c['title']}"[:60], f"k:{c['course_code']}"), "m:k")
+    rows, page = paged(found, page, lambda c: button(short(c["title"], 40), f"k:{c['course_code']}"), "m:k")
     rows.append(home_row())
-    return f"📚 Courses ({len(found)})", rows
+    return f"📚 Courses ({len(found)})\nTap a course for its deadlines and next class.", rows
 
 
 def assignment_detail(db, pk, now, settings):
@@ -322,10 +378,11 @@ def assignment_detail(db, pk, now, settings):
     if not row:
         return "That item is no longer in the verified snapshot.", []
     due = date_value(row["due"])
-    lines = [f"#{pk} {row['title']}", f"{row['course']} ({row['course_code']})",
-             f"Due {due:%a %d %b %H:%M} WIB · {remaining(due, now)}" if due else "Deadline unverified",
-             f"LMS status: {row['raw_status']} · priority {priority(row, now, settings.schedule)}",
-             f"Verified {row['last_seen'][:16].replace('T', ' ')}"]
+    tier = priority(row, now, settings.schedule)
+    lines = [row["title"], row["course"],
+             f"Due {due:%a %d %b %H:%M} WIB · {remaining(due, now)}" if due else "Deadline not confirmed",
+             f"BINUS status: {row['raw_status']} · {TIER_LABEL.get(tier, tier)}",
+             f"Last checked {when(date_value(row['last_seen']), now)}"]
     if row["instructions"]:
         lines += ["", row["instructions"][:700]]
     keys = []
@@ -337,11 +394,10 @@ def assignment_detail(db, pk, now, settings):
 
 
 def class_detail(db, event, now):
-    lines = [f"🎥 {event['course']} ({event['component']})", f"{event['label']} · {event['mode']}",
+    lines = [f"🎥 {event['course']} ({event['component']})", f"{class_kind(event)} · {event['label']}",
              f"{event['start']:%a %d %b %H:%M}–{event['end']:%H:%M} WIB · starts in {remaining(event['start'], now)}"
              if event["start"] > now else f"{event['start']:%a %d %b %H:%M}–{event['end']:%H:%M} WIB · in progress",
-             "Scheduled attendance, not a submission deadline.",
-             f"Schedule last verified {date_value(event['verified_at']):%d %b %H:%M} WIB."]
+             f"Times confirmed with BINUS {when(date_value(event['verified_at']), now)}."]
     keys = [link_button("🔗 Open classroom", portal(event["source_url"]))] if portal(event["source_url"]) else []
     cal = calendar_buttons(db, "class", class_key(event), now, None)
     from .telegram_calendar import class_status
@@ -365,8 +421,8 @@ def course_detail(db, code, now, settings):
         return "Course not found.", [home_row()]
     items = [o for o in obligations(db, now, settings) if o["course"] == code]
     events = [e for e in class_events(db, now) if e["course_code"] == code]
-    lines = [f"📚 {row['title']} ({code})", f"Unfinished deadlines: {len(items)}",
-             "Next class: " + (f"{when(events[0]['start'], now)} · {events[0]['label']}" if events else "none scheduled")]
+    lines = [f"📚 {row['title']}", f"⏳ Unfinished deadlines: {len(items)}",
+             "🎥 Next class: " + (f"{when(events[0]['start'], now)} · {events[0]['label']}" if events else "none scheduled")]
     rows = [[button(deadline_label(o, now), f"d:{o['pk']}:k")] for o in items[:PAGE]]
     link = db.execute("SELECT source_url FROM classes WHERE course_code=? ORDER BY last_seen DESC LIMIT 1", (code,)).fetchone()
     if link and portal(link[0]):
@@ -393,23 +449,25 @@ def study_screen(db):
     counts = dict(db.execute(f"""SELECT r.progress,count(*) FROM study_resources r JOIN classes k ON k.id=r.class_id
         WHERE k.last_seen={latest} GROUP BY r.progress""").fetchall())
     total = sum(counts.values())
-    lines = ["📖 Study progress", f"{total} materials · {counts.get('Completed', 0)} completed in BINUS · "
-             f"{counts.get('Not started', 0) + counts.get('In progress', 0)} unfinished · {counts.get('Optional', 0)} optional"]
+    unfinished = counts.get('Not started', 0) + counts.get('In progress', 0)
+    lines = ["📖 Study materials", f"{counts.get('Completed', 0)} of {total} completed in BINUS · {unfinished} unfinished"
+             + (f" · {counts.get('Optional', 0)} optional" if counts.get('Optional') else "")]
     rows = []
     state = batch["state"]
     if state in ACTIVE:
-        lines.append(f"Batch {state}: {batch['processed']}/{batch['total']} processed, {batch['confirmed']} confirmed"
+        lines.append(f"{state}: {batch['processed']} of {batch['total']} processed, {batch['confirmed']} confirmed"
                      + (f"\nNow: {batch['current_title'][:60]}" if batch["current_title"] else "")
                      + (f"\n{batch['stage'][:80]}" if batch.get("stage") else ""))
         controls = [button("⏸ Pause", "c:p")] if state in ("Queued", "Running") else [button("▶ Resume", "c:r")]
         rows.append(controls + [button("✖ Cancel", "c:x:" + claim(db))])
     elif batch["total"]:
-        lines.append(f"Last batch {state}: {batch['confirmed']}/{batch['total']} confirmed · {batch['failed']} failed · "
-                     f"{batch['review']} need review")
+        lines.append(f"Last run {state.lower()}: {batch['confirmed']} of {batch['total']} confirmed"
+                     + (f" · {batch['failed']} failed" if batch["failed"] else "")
+                     + (f" · {batch['review']} need your review" if batch["review"] else ""))
         if batch["retryable"]:
             rows.append([button(f"↻ Retry failed ({batch['retryable']})", "c:f")])
     else:
-        lines.append("No batch has run.")
+        lines.append("Nothing processed yet. Process All marks unfinished materials as viewed in BINUS.")
     if state not in ACTIVE and not batch["pid"]:
         rows.extend(start_rows())
     rows.append([button("↻ Refresh", "m:s"), button("🏠 Home", "m:h")])
@@ -430,30 +488,37 @@ def cs_line(db):
 def system_screen(db, now, settings):
     from .scheduler import schedule
     from .telegram import transport_health
+    info = report(db, now)
     control = db.execute("SELECT * FROM scheduler_state WHERE id=1").fetchone()
     reason, _, daily = schedule(db, now, settings.schedule)
     unconfirmed = db.execute("SELECT count(*) FROM telegram_outbox WHERE sent=2").fetchone()[0]
-    _, telegram_label, telegram_detail = transport_health(db, now)
-    lines = ["🩺 System status", health(db, now),
-             f"Scheduler {'enabled' if control['enabled'] else 'DISABLED'} · last result {control['last_result'] or 'unknown'}"
-             f" · failures {control['failures']}",
-             f"Next daily check {daily:%a %d %b %H:%M}" + (f" · due now: {reason}" if reason else ""),
-             f"Telegram: {telegram_label} · {telegram_detail}"
-             f" · unconfirmed deliveries: {unconfirmed}",
-             operation_line(db)]
-    return "\n".join(lines), [[button("🔄 Sync now", "a:s"), button("↻ Refresh", "m:y")], home_row()]
+    level, telegram_label, telegram_detail = transport_health(db, now)
+    lines = ["🩺 System", health(db, now, detail=True), ""]
+    if info["level"] != "ok" and info["failures"]:
+        lines += [counter_text(info), ""]
+    lines.append(f"{'✅' if level == 'ok' else '⚠️'} Telegram: {telegram_label}" + ("" if level == "ok" else f" · {telegram_detail}"))
+    if unconfirmed:
+        lines.append(f"⚠️ {unconfirmed} message{'s' if unconfirmed != 1 else ''} may not have arrived. Check this chat.")
+    lines.append(cs_line(db))
+    lines.append("⏱ " + ("Automatic updates are OFF. Turn them on from the dashboard." if not control["enabled"] else
+                          f"Next automatic update {when(daily, now)}" + (f" · overdue: {reason}" if reason else "")))
+    lines.append(operation_line(db))
+    return "\n".join(lines), [[button("🔄 Sync now", "a:s"), button("↻ Refresh", "m:y")],
+                              [button("📄 Details", "m:z")], home_row()]
 
 
 def failure_details(db, now):
+    info = report(db, now)
     row = db.execute("SELECT * FROM sync_attempt_log ORDER BY id DESC LIMIT 1").fetchone()
     control = db.execute("SELECT * FROM scheduler_state WHERE id=1").fetchone()
-    lines = ["Sync failure details", f"Last result: {control['last_result'] or 'unknown'} · consecutive failures {control['failures']}"]
+    lines = ["📄 Update details", health(db, now, detail=True), counter_text(info)]
     if row:
-        lines.append(f"Last attempt: {row['origin']} · {row['outcome']} · started {row['started'][:16].replace('T', ' ')}")
-    errors = db.execute("""SELECT scope,reason FROM material_errors WHERE run_id=(SELECT max(id) FROM sync_runs) LIMIT 4""").fetchall()
-    lines += [f"{e['scope']}: {e['reason']}" for e in errors]
+        lines.append(f"Last attempt: {row['origin'].lower()}, {row['outcome']}, started {when(date_value(row['started']), now)}")
+    errors = db.execute("""SELECT scope,reason FROM material_errors WHERE run_id=(SELECT max(id) FROM sync_runs) LIMIT 6""").fetchall()
+    names = course_titles(db)
+    lines += [f"• {short(names.get(e['scope'].split(' ')[0], e['scope']), 30)} ({e['scope'].split(' ')[-1]}): {e['reason']}" for e in errors]
     if control["retry_at"]:
-        lines.append(f"Automatic retry at {date_value(control['retry_at']):%d %b %H:%M}")
+        lines.append(f"Next automatic retry: {when(date_value(control['retry_at']), now)}")
     return "\n".join(lines)[:3800]
 
 
@@ -463,16 +528,16 @@ def request_sync(db, backend):
     """Ask the existing scheduler to run a read-only sync. Duplicates and running syncs are refused."""
     control = db.execute("SELECT * FROM scheduler_state WHERE id=1").fetchone()
     if not control["enabled"]:
-        return "Windows academic scheduling is disabled."
+        return "Automatic updates are turned off on the laptop, so no update was requested."
     if control["last_result"] == "running":
-        return "A sync is already running."
+        return "An update is already running."
     if time.monotonic() - _requested["sync"] < 90:
-        return "A sync was just requested."
+        return "An update was just requested. Give it a minute."
     with db:
         db.execute("UPDATE scheduler_state SET needs_sync=1,retry_at=NULL WHERE id=1")
     _requested["sync"] = time.monotonic()
     backend("RunAcademic")
-    return "Sync requested. It runs read-only; browsing here never starts one."
+    return "Update requested. It only reads BINUS and starts within a few minutes if the laptop is on."
 
 
 def study_start(db, scope):
@@ -480,10 +545,10 @@ def study_start(db, scope):
     from .study_jobs import ACTIVE, PROCESS_SCOPES, control, request
     action = next((name for name, value in PROCESS_SCOPES.items() if value == scope), None)
     if action is None:
-        return "Unknown operation."
+        return "That option is not available."
     row = control(db)
     if row["state"] in ACTIVE or row["pid"] is not None:
-        return "A batch is already active; nothing new was started."
+        return "Something is already processing; nothing new was started."
     request(db, action)
     row = control(db)
     if row["state"] in ACTIVE:
@@ -496,14 +561,14 @@ def study_control(db, action, token=None):
     state = control(db)["state"]
     if action == "Cancel":
         if token != claim(db) or state not in ACTIVE:
-            return "That batch is no longer active; nothing was cancelled."
+            return "That run has already finished; nothing was cancelled."
     elif action == "Pause" and state not in ("Queued", "Running"):
-        return "Nothing is running to pause."
+        return "Nothing is running right now."
     elif action == "Resume" and state not in ("Paused", "Deferred"):
         return "Nothing is paused."
     request(db, action)
-    return {"Pause": "Pause requested. It stops after the current classroom.", "Resume": "Resuming the paused batch.",
-            "Cancel": "Batch cancelled.", "Retry Failed": "Retrying failed items."}[action]
+    return {"Pause": "Pausing after the current classroom.", "Resume": "Resuming.",
+            "Cancel": "Cancelled. Items already confirmed in BINUS stay confirmed.", "Retry Failed": "Retrying failed items."}[action]
 
 
 # ---- notification buttons --------------------------------------------------------------------------------
@@ -535,8 +600,8 @@ def note_markup(db, note, now=None, mode="summary"):
         return [([link_button("🔗 Open classroom", url)] if url else []) + [detail],
                 [button("🗓 Schedule", f"n:{nid}:s"), ack, later]] + ([cal] if cal else [])
     if note["kind"] == "failure":
-        return [[button("📄 Failure details" if mode != "details" else "◀ Summary", f"n:{nid}:{'b' if mode == 'details' else 'v'}"),
-                 button("🩺 System status", f"n:{nid}:y")], [button("↻ Request retry", f"n:{nid}:r")]]
+        return [[button("📄 Details" if mode != "details" else "◀ Summary", f"n:{nid}:{'b' if mode == 'details' else 'v'}"),
+                 button("🩺 System", f"n:{nid}:y")], [button("🔄 Try again now", f"n:{nid}:r")]]
     return None
 
 
@@ -585,8 +650,10 @@ def screen(db, now, settings, name, arg=""):
         return courses(db, now, page)
     if name == "s":
         return study_screen(db)
+    if name == "z":
+        return failure_details(db, now), [[button("◀ System", "m:y"), button("🏠 Home", "m:h")]]
     if name == "g":
-        return calendar_status(db), [home_row()]
+        return calendar_status(db, now), [[button("🎥 Classes", "m:c:0"), button("⚙️ Reminder settings", "q:s")], home_row()]
     return system_screen(db, now, settings)
 
 
@@ -650,7 +717,8 @@ def callback(db, bot, query, owner, settings, now, backend):
     if kind == "r" and len(parts) >= 3:
         what = "deadline" if parts[1] == "d" else "class"
         minutes = parts[3] if len(parts) > 3 else None
-        text, rows = reminder_screen(db, what, parts[2], minutes, now, settings)
+        clock = parts[4] if len(parts) > 4 else None
+        text, rows = reminder_screen(db, what, parts[2], minutes, now, settings, clock)
         return show(bot, chat, mid, text, rows)
     if kind == "a" and parts[1:] == ["s"]:
         result = request_sync(db, backend)
@@ -667,19 +735,19 @@ def study_callback(db, bot, chat, mid, parts, now, settings):
     action = parts[1]
     if action == "x" and len(parts) == 3:  # ask to confirm, bound to the current batch
         if parts[2] != claim(db):
-            result = "That batch is no longer active; nothing was cancelled."
+            result = "That run has already finished; nothing was cancelled."
             text, rows = study_screen(db)
             return show(bot, chat, mid, result + "\n\n" + text, rows)
-        return show(bot, chat, mid, "Cancel the active study batch? Items already confirmed in BINUS stay confirmed.",
-                    [[button("Yes, cancel batch", "c:X:" + parts[2]), button("No, keep it", "m:s")]])
+        return show(bot, chat, mid, "Cancel processing? Items already confirmed in BINUS stay confirmed.",
+                    [[button("Yes, cancel", "c:X:" + parts[2]), button("No, keep going", "m:s")]])
     if action == "a" and len(parts) == 3 and parts[2] in START_LABELS:  # ask before starting a batch
         from .study_jobs import ACTIVE, control
         row = control(db)
         if row["state"] in ACTIVE or row["pid"] is not None:
             text, rows = study_screen(db)
-            return show(bot, chat, mid, "A batch is already active; nothing new was started."+"\n\n"+text, rows)
+            return show(bot, chat, mid, "Something is already processing; nothing new was started."+"\n\n"+text, rows)
         name = "all verified unfinished materials" if parts[2] == "all" else f"unfinished {START_LABELS[parts[2]].lower()}"
-        return show(bot, chat, mid, f"Start processing {name}? BINUS will mark them viewed on this laptop.",
+        return show(bot, chat, mid, f"Start processing {name}? BINUS will record them as viewed.",
                     [[button("Yes, start", "c:A:" + parts[2]), button("No", "m:s")]])
     if action == "A" and len(parts) == 3 and parts[2] in START_LABELS:
         result = study_start(db, parts[2])
@@ -756,7 +824,7 @@ def handle_message(db, bot, message, settings, now, backend):
     if command == "/storage":
         from .materials import managed_size
         from .database import data_root
-        return send(bot, chat, f"Managed data uses {managed_size(data_root(db)):,} bytes.", [home_row()])
+        return send(bot, chat, f"💾 Saved study files use {human_size(managed_size(data_root(db)))} on this laptop.", [home_row()])
     if command in COMMANDS:
         text, rows = screen(db, now, settings, COMMANDS[command])
         sent = send(bot, chat, text, rows)
@@ -765,12 +833,14 @@ def handle_message(db, bot, message, settings, now, backend):
             study_sync.track(db, chat, sent["message_id"], text, rows)
         return sent
     from .telegram import HELP
-    return send(bot, chat, "Commands\n" + HELP + "\nOr open /menu and use the buttons.", [home_row()])
+    return send(bot, chat, "Commands\n" + HELP + "\n\nMost things are one tap away in /menu.", [home_row()])
 
 
 def remind_command(db, args, now, settings):
     """/remind <deadline number> YYYY-MM-DD HH:MM  or  /remind class <token> YYYY-MM-DD HH:MM"""
-    usage = ("Use: /remind <deadline number> 2026-12-09 07:30  (Jakarta time).", [home_row()])
+    usage = ("To set a reminder, open a deadline or class and tap ⏰ Set reminder. "
+             "Typing works too: /remind <number> <YYYY-MM-DD> <HH:MM> in Jakarta time. "
+             "The number is shown after you tap Pick a day and time.", [home_row()])
     try:
         if args and args[0] == "class":
             kind, ref, rest = "class", args[1], args[2:]
@@ -783,12 +853,12 @@ def remind_command(db, args, now, settings):
     entry = (deadline_event(db, int(ref), now, settings) if kind == "deadline"
              else (lambda e: class_event_entry(e) if e else None)(find_class(db, now, ref)))
     if not entry:
-        return "No such upcoming item.", [home_row()]
+        return "That item is no longer upcoming.", [home_row()]
     if when <= now:
-        return "That time has already passed.", [home_row()]
+        return "That time has already passed. Choose a later time.", [home_row()]
     link = calendar_link("⏰ " + entry[0], when, when + timedelta(minutes=15), entry[3])
-    return (f"Reminder event for {when:%a %d %b %H:%M} WIB. Tap, then Save in Google Calendar.",
-            [[link_button("📆 Create reminder event", link)], [home_row()[0]]])
+    return (f"⏰ Reminder for {when:%a %d %b %H:%M} WIB\nTap to save it in Google Calendar.",
+            [[link_button("📆 Save reminder", link)], [home_row()[0]]])
 
 
 def handle_update(db, bot, update, current, settings, now, backend):

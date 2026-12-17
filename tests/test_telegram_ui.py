@@ -45,6 +45,7 @@ class UiTests(unittest.TestCase):
         with self.db:
             self.db.execute("INSERT INTO telegram_account(id,owner,bot,history_seq) VALUES(1,?,456,99)", (OWNER,))
             self.db.execute("UPDATE scheduler_state SET enabled=1,needs_sync=0,last_result='complete'")
+            self.db.execute("UPDATE sync_runs SET material_status='complete'")
             self.db.execute("""UPDATE session_schedule SET start_at=?,end_at=?,delivery_mode='Virtual Class - VC',
                 status='Verified',observed_at=?""", ((NOW + timedelta(hours=5)).isoformat(),
                                                     (NOW + timedelta(hours=6)).isoformat(), NOW.isoformat()))
@@ -85,10 +86,10 @@ class UiTests(unittest.TestCase):
         text, rows = ui.screen(self.db, NOW, self.config, "t")
         self.assertIn("Due today (1)", text)
         self.assertIn("Classes today (1)", text)
-        self.assertIn("17:00–18:00 WIB", text)
+        self.assertIn("17:00–18:00", text)
         self.assertIn("Session 1", text)
-        self.assertIn("schedule verified", text)
-        self.assertNotIn("Nothing due", text)
+        self.assertIn("Virtual class", text)
+        self.assertNotIn("Nothing due and no classes", text)
         data = [b["callback_data"] for row in rows for b in row if "callback_data" in b]
         self.assertTrue(any(d.startswith("e:") for d in data))
         self.assertTrue(any(d.endswith(":t") and d.startswith("d:") for d in data))
@@ -99,18 +100,112 @@ class UiTests(unittest.TestCase):
         text, _ = ui.screen(self.db, NOW, self.config, "t")
         self.assertIn("Due today (0)", text)
         self.assertIn("Classes today (1)", text)
-        self.assertNotIn("Nothing due", text)
+        self.assertIn("Nothing due today.", text)
+        self.assertNotIn("Nothing due and no classes", text)
 
     def test_today_is_empty_only_without_deadlines_and_classes(self):
         with self.db:
             self.db.execute("UPDATE assignments SET due=NULL")
             self.db.execute("DELETE FROM session_schedule")
         text, _ = ui.screen(self.db, NOW, self.config, "t")
-        self.assertIn("Nothing due and no classes today", text)
+        self.assertIn("Nothing due and no classes today.", text)
+
+    def test_status_report_separates_what_is_current_from_what_failed(self):
+        from binus_failsafe.status_report import counter_text, human_size, report
+        self.assertEqual(report(self.db, NOW)["level"], "ok")
+        with self.db:
+            self.db.execute("UPDATE sync_runs SET material_status='partial',material_errors=1")
+            self.db.execute("INSERT INTO material_errors(run_id,scope,reason) SELECT id,'C LEC','x' FROM sync_runs")
+            self.db.execute("UPDATE scheduler_state SET last_result='partial',failures=10,retry_at=?", ((NOW + timedelta(hours=1)).isoformat(),))
+        info = report(self.db, NOW)
+        text = " ".join(info["lines"])
+        self.assertEqual(info["level"], "partial")
+        self.assertIn("Deadlines are current.", text)
+        self.assertIn("Course", text)  # the readable course name, not its code
+        self.assertIn("Retrying automatically around 13:00", text)
+        self.assertIn("10 updates", counter_text(info))
+        stale = report(self.db, NOW + timedelta(days=2))
+        self.assertEqual(stale["level"], "stale")
+        self.assertIn("not being detected", " ".join(stale["lines"]))
+        with self.db:
+            self.db.execute("UPDATE scheduler_state SET last_result='failed'")
+        self.assertEqual(report(self.db, NOW)["level"], "failed")
+        self.assertEqual((human_size(512), human_size(1536), human_size(5 * 1024 ** 2), human_size(3 * 1024 ** 3)),
+                         ("512 bytes", "1.5 KB", "5.0 MB", "3.0 GB"))
+
+    def test_a_partial_read_is_only_called_current_while_it_is_recent(self):
+        from binus_failsafe.status_report import report
+        with self.db:
+            self.db.execute("UPDATE sync_runs SET material_status='partial',observed_at=?", ((NOW - timedelta(hours=20)).isoformat(),))
+            self.db.execute("UPDATE scheduler_state SET last_result='partial'")
+        text = " ".join(report(self.db, NOW)["lines"])
+        self.assertNotIn("Deadlines are current", text)
+        self.assertIn("Changes since then are not shown", text)
+        with self.db:
+            self.db.execute("UPDATE scheduler_state SET last_result='failed'")
+        text = " ".join(report(self.db, NOW)["lines"])
+        self.assertIn("did not finish", text)
+        self.assertNotIn("reach BINUS", text)
+
+    def test_daily_summary_warns_when_todays_update_did_not_run_even_after_a_partial_read(self):
+        with self.db:
+            self.db.execute("UPDATE sync_runs SET material_status='partial',observed_at=?", ((NOW - timedelta(hours=20)).isoformat(),))
+            self.db.execute("UPDATE scheduler_state SET last_result='partial'")
+            telegram.academic_events(self.db, self.config, NOW)
+        body = self.db.execute("SELECT body FROM telegram_outbox WHERE event LIKE 'daily:%'").fetchone()[0]
+        self.assertIn("did not finish", body)
+        self.assertNotIn("Deadlines are current", body)
+
+    def test_system_screen_explains_partial_sync_without_hiding_it(self):
+        with self.db:
+            self.db.execute("UPDATE sync_runs SET material_status='partial'")
+            self.db.execute("UPDATE scheduler_state SET last_result='partial',failures=4")
+        text, rows = ui.screen(self.db, NOW, self.config, "y")
+        for expected in ("Partly updated", "Deadlines are current.", "4 updates", "Telegram"):
+            self.assertIn(expected, text)
+        self.assertNotIn("heartbeat", text.lower())
+        self.assertTrue(any(b.get("callback_data") == "m:z" for row in rows for b in row))
+        self.assertIn("Update details", ui.screen(self.db, NOW, self.config, "z")[0])
+
+    def test_custom_reminder_is_chosen_with_buttons_and_command_syntax_still_works(self):
+        pk = self.db.execute("SELECT pk FROM assignments WHERE title='Task 2'").fetchone()[0]
+        text, rows = ui.reminder_screen(self.db, "deadline", str(pk), "c", NOW, self.config)
+        self.assertIn(f"/remind {pk} ", text)
+        days = [b["callback_data"] for row in rows for b in row if b["callback_data"].startswith(f"r:d:{pk}:c")]
+        self.assertIn(f"r:d:{pk}:c1", days)
+        text, rows = ui.reminder_screen(self.db, "deadline", str(pk), "c1", NOW, self.config)
+        times = [b["callback_data"] for row in rows for b in row if b["callback_data"].count(":") == 4]
+        self.assertEqual(times, [f"r:d:{pk}:c1:1800", f"r:d:{pk}:c1:2000"])  # only times still ahead
+        self.assertTrue(all(len(t.encode()) <= 64 for t in times))
+        text, rows = ui.reminder_screen(self.db, "deadline", str(pk), "c1", NOW, self.config, "1800")
+        link = [b for row in rows for b in row if b.get("url")][0]["url"]
+        self.assertIn("calendar.google.com", link)
+        self.assertIn("20261208T180000", link)
+        self.handle(callback(7, f"r:d:{pk}:c1:2000"))
+        self.assertIn("📆 Save reminder", [k["text"] for k in self.keyboards()])
+        self.assertIn("passed", ui.reminder_screen(self.db, "deadline", str(pk), "c1", NOW, self.config, "0700")[0])
+        self.handle(message(8, f"/remind {pk} 2026-12-08 18:30"))
+        self.assertIn("Reminder for Tue 08 Dec 18:30", self.sends()[-1].kwargs["text"])
+
+    def test_registered_commands_have_plain_descriptions(self):
+        for command, description in telegram.COMMANDS.items():
+            self.assertTrue(command.startswith("/") and 5 <= len(description) <= 80, command)
+            for jargon in ("snapshot", "sync", "obligation", "paged", "read-only"):
+                self.assertNotIn(jargon, description.lower().replace("update from", ""), command)
+
+    def test_notifications_name_the_course_and_say_what_is_urgent(self):
+        telegram.academic_events(self.db, self.config, NOW + timedelta(hours=1, minutes=30))
+        body = " ".join(r[0] for r in self.db.execute("SELECT body FROM telegram_outbox WHERE event LIKE 'deadline:%'"))
+        self.assertIn("Course", body)
+        self.assertNotIn("#", body)
+        self.assertIn("due in", body)
+        partial = telegram.partial_notice(NOW.isoformat(), 2, 3, ["Platform Development", "Calculus"])
+        self.assertIn("Platform Development, Calculus", partial)
+        self.assertIn("No action needed", partial)
 
     def test_home_shows_health_deadlines_next_class_and_operations(self):
         text, rows = ui.home(self.db, NOW, self.config)
-        for expected in ("Healthy", "Today:", "Upcoming deadlines:", "Overdue: 1", "Next class:", "No sync running", "Study idle"):
+        for expected in ("Up to date", "Today:", "Upcoming:", "Overdue: 1", "Next class:", "Ready"):
             self.assertIn(expected, text)
         labels = {b["text"] for row in rows for b in row}
         self.assertTrue({"📅 Today", "⏳ Deadlines", "🎥 Classes", "📚 Courses", "📖 Study", "🩺 System", "🔄 Sync now"} <= labels)
@@ -184,7 +279,7 @@ class UiTests(unittest.TestCase):
         self.assertIn("already running", ui.request_sync(self.db, self.backend))
         with self.db:
             self.db.execute("UPDATE scheduler_state SET last_result='complete',enabled=0")
-        self.assertIn("disabled", ui.request_sync(self.db, self.backend))
+        self.assertIn("turned off", ui.request_sync(self.db, self.backend))
         self.assertEqual(self.backend.call_count, 1)
 
     def test_study_controls_reuse_the_existing_job_requests_and_cancel_needs_a_matching_confirmation(self):
@@ -290,13 +385,13 @@ class UiTests(unittest.TestCase):
             telegram.queue(self.db, "failure:2026-12-08:network:1", "BINUS could not be reached.", "failure")
         telegram.flush(self.db, self.bot, OWNER, self.backend, NOW + timedelta(hours=4, minutes=55))
         labels = [k["text"] for k in self.keyboards()]
-        for expected in ("🔗 Open classroom", "🗓 Schedule", "📄 Failure details", "🩺 System status", "↻ Request retry"):
+        for expected in ("🔗 Open classroom", "🗓 Schedule", "📄 Details", "🩺 System", "🔄 Try again now"):
             self.assertIn(expected, labels)
         nid = self.db.execute("SELECT id FROM telegram_notes WHERE kind='failure'").fetchone()[0]
         self.handle(callback(1, f"n:{nid}:r"))
         self.assertEqual(self.backend.call_count, 1)
         self.handle(callback(2, f"n:{nid}:v"))
-        self.assertIn("Sync failure details", self.edits()[-1].kwargs["text"])
+        self.assertIn("Update details", self.edits()[-1].kwargs["text"])
 
     def test_notification_callback_data_fits_for_long_class_keys(self):
         with self.db:
@@ -359,7 +454,7 @@ class UiTests(unittest.TestCase):
         fallback.assert_called_once()
         self.assertIsNotNone(self.db.execute("SELECT 1 FROM telegram_updates WHERE update_id=3").fetchone())
         self.assertIsNotNone(self.db.execute("SELECT 1 FROM telegram_outbox WHERE sent=0").fetchone())
-        self.assertEqual(telegram.transport_health(self.db, NOW)[1], "Delivery failed")
+        self.assertEqual(telegram.transport_health(self.db, NOW)[1], "Messages not delivered")
         self.bot.call.side_effect = None
         with database(self.dbpath) as reopened, patch.object(telegram, "calendar_fallback"):
             when = NOW + timedelta(seconds=30)
@@ -403,7 +498,7 @@ class UiTests(unittest.TestCase):
         self.handle(message(2, f"/remind {pk} 2026-12-08 09:00"))
         self.assertIn("already passed", self.sends()[-1].kwargs["text"])
         self.handle(message(3, "/remind nonsense"))
-        self.assertIn("Use: /remind", self.sends()[-1].kwargs["text"])
+        self.assertIn("To set a reminder", self.sends()[-1].kwargs["text"])
 
     def test_class_calendar_and_status_screen(self):
         event = ui.class_events(self.db, NOW)[0]
@@ -411,7 +506,7 @@ class UiTests(unittest.TestCase):
         self.assertTrue(any(b.get("callback_data", "").startswith("r:e:") for row in rows for b in row))
         self.assertTrue(all(len(b.get("callback_data", "").encode()) <= 64 for row in rows for b in row))
         self.handle(callback(9, "m:g"))
-        self.assertIn("links keep working", self.edits()[-1].kwargs["text"])
+        self.assertIn("Add to Calendar links", self.edits()[-1].kwargs["text"])
 
     def test_schema_upgrade_adds_listener_and_note_tables_to_an_existing_database(self):
         with self.db:
@@ -464,8 +559,8 @@ class ListenerTests(unittest.TestCase):
         bot = Mock(id=456)
         current = NOW
         stages = iter([
-            ("Awaiting first poll", []), ("Connected", TelegramError("network")),
-            ("Poll failed", TelegramAuthError("HTTP 401")), ("Authorization failed", []),
+            ("Starting up", []), ("Connected", TelegramError("network")),
+            ("Connection problem", TelegramAuthError("HTTP 401")), ("Bot sign-in failed", []),
             ("Connected", []),
         ])
 
@@ -485,19 +580,19 @@ class ListenerTests(unittest.TestCase):
         telegram_listener.serve(self.config, bot=bot, stop=stop, backend=Mock(), sleep=lambda _: None,
                                 clock=lambda: current)
         with database(self.path) as db:
-            self.assertEqual(telegram.transport_health(db, current)[1], "Listener unavailable")
+            self.assertEqual(telegram.transport_health(db, current)[1], "Reconnecting")
             bot.updates.side_effect = None
             bot.updates.return_value = []
             with patch.object(telegram, "calendar_fallback"):
                 telegram.poll(db, self.config, bot=bot, backend=Mock(), now=current + timedelta(seconds=1))
             self.assertEqual(telegram.transport_health(db, current + timedelta(seconds=1))[1], "Connected")
-            self.assertEqual(telegram.transport_health(db, current + timedelta(seconds=400))[1], "Poll evidence stale")
+            self.assertEqual(telegram.transport_health(db, current + timedelta(seconds=400))[1], "No recent contact")
 
     def test_recent_api_success_cannot_mask_a_stale_heartbeat_or_replaced_listener(self):
         with database(self.path) as db:
             birth = telegram_listener.beat(db, lambda: NOW)
             telegram.record_transport(db, "listener", 456, NOW + timedelta(seconds=140), birth=birth)
-            self.assertEqual(telegram.transport_health(db, NOW + timedelta(seconds=151))[1], "Listener unavailable")
+            self.assertEqual(telegram.transport_health(db, NOW + timedelta(seconds=151))[1], "Reconnecting")
             with db:
                 db.execute("UPDATE telegram_listener SET birth=birth+1")
             self.assertFalse(telegram.listener_alive(db, NOW))

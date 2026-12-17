@@ -82,11 +82,11 @@ def set_status(db, status, detail="", now=None):
             db.execute("UPDATE calendar_account SET notified=? WHERE id=1", ("ok",))
     if status not in ("ok", "transient") and row["notified"] != status:
         from . import telegram
-        body = {"reauthorize": "📆 Google Calendar authorization expired or was revoked. Scheduling is paused; calendar links "
+        body = {"reauthorize": "📆 Google Calendar sign-in expired or was revoked. Scheduling is paused; Add to Calendar links "
                                "still work. On the laptop run: binus.ps1 calendar-authorize",
-                "needs_authorization": "📆 Google Calendar is not authorized yet. Run on the laptop: binus.ps1 calendar-authorize",
-                "not_configured": "📆 Google Calendar API is not set up. Calendar links still work.",
-                "config": "📆 The Google Calendar API is not enabled for the Cloud project. Enable it in Google Cloud Console."
+                "needs_authorization": "📆 Google Calendar is not signed in yet. Run on the laptop: binus.ps1 calendar-authorize",
+                "not_configured": "📆 Google Calendar is not set up. Add to Calendar links still work.",
+                "config": "📆 Google Calendar access is not enabled for the Cloud project. Enable it in Google Cloud Console."
                 }.get(status, "📆 Google Calendar problem: " + detail[:200])
         try:
             with db:
@@ -104,17 +104,17 @@ def status_text(db, now=None):
     if status == "ok":
         age = (now - row["authorized_at"]) / 86400 if row["authorized_at"] else 0
         if p["consent"] == "testing" and age >= TESTING_WARN_DAYS:
-            return ("Calendar API: connected, expires soon",
-                    f"The Google app is in Testing status, so authorization lapses 7 days after consent (now day {age:.0f}). "
+            return ("Google Calendar connected, sign-in expires soon",
+                    f"The Google app is in Testing status, so access lapses 7 days after consent (now day {age:.0f}). "
                     "Publish it to Production, then run: binus.ps1 calendar-authorize")
-        return "Calendar API: connected", f"Calendar “BINUS Academic Schedule”. Last success {datetime.fromtimestamp(row['last_ok'] or now, WIB):%d %b %H:%M} WIB."
-    return {"not_configured": ("Calendar API: not set up", "Calendar links still work. Setup: docs/google-calendar-setup.md"),
-            "needs_authorization": ("Calendar API: not authorized", "Run on the laptop: binus.ps1 calendar-authorize"),
-            "reauthorize": ("Calendar API: authorization expired", "Run on the laptop: binus.ps1 calendar-authorize. Calendar links still work."),
-            "config": ("Calendar API: not enabled", row["detail"] or "Enable the Google Calendar API in the Cloud project."),
-            "request_refused": ("Calendar API: needs attention", row["detail"] or "Google refused the Calendar request."),
-            "transient": ("Calendar API: unreachable", row["detail"] or "A temporary Calendar request failed.")
-            }.get(status, ("Calendar API: " + status, row["detail"]))
+        return "Google Calendar connected", f"Calendar “BINUS Academic Schedule” · last used {datetime.fromtimestamp(row['last_ok'] or now, WIB):%d %b %H:%M}."
+    return {"not_configured": ("Google Calendar not set up", "Add to Calendar links still work. Setting it up is optional."),
+            "needs_authorization": ("Google Calendar not signed in", "Run on the laptop: binus.ps1 calendar-authorize"),
+            "reauthorize": ("Google Calendar sign-in expired", "Run on the laptop: binus.ps1 calendar-authorize. Add to Calendar links still work."),
+            "config": ("Google Calendar not enabled", row["detail"] or "Enable the Google Calendar API in the Cloud project."),
+            "request_refused": ("Google Calendar needs attention", row["detail"] or "Google refused the Calendar request."),
+            "transient": ("Google Calendar temporarily unreachable", row["detail"] or "A Calendar request failed. It will retry.")
+            }.get(status, ("Google Calendar: " + status, row["detail"]))
 
 
 # ---- identities and desired state ----------------------------------------------------------------------
