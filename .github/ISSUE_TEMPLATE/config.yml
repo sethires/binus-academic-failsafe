@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security problem
+    url: https://github.com/sethires/binus-academic-failsafe/blob/main/SECURITY.md
+    about: Do not post vulnerability details in Issues. Read the policy first.

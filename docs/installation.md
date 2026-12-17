@@ -61,6 +61,8 @@ deadline events are opt-in (`calendar-preview`, then `calendar-enable-deadlines`
 
 ## 7. Schedule it
 
+> Run this only from your real installation. A development clone must never register tasks; see [CONTRIBUTING.md](../CONTRIBUTING.md#keeping-development-away-from-a-real-installation).
+
 ```powershell
 .\scripts\register-tasks.ps1     # daily + sign-in sync, deadline checks, Telegram poll, listener
 .\binus.ps1 schedule-status
